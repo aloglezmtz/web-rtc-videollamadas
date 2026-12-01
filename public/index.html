@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Videollamada Grupal WebRTC</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: sans-serif; background: #121212; color: white; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+    button { padding: 10px 16px; border: none; border-radius: 6px; background: #333; color: white; font-size: 14px; cursor: pointer; }
+    button:hover { background: #444; }
+    button.activo { background: #c62828; }
+    button.nuevo { background: #1565c0; }
+    button:disabled { opacity: 0.4; cursor: default; }
+    input, select { padding: 10px; border: 1px solid #444; border-radius: 6px; background: #1e1e1e; color: white; font-size: 14px; }
+
+    #lobby { position: fixed; inset: 0; z-index: 10; background: #121212; display: flex; align-items: center; justify-content: center; }
+    #lobby .caja { width: min(92vw, 420px); display: flex; flex-direction: column; gap: 12px; }
+    #lobby h2 { margin: 0; text-align: center; }
+    #previewVideo { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; background: #000; transform: scaleX(-1); }
+
+    #topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; background: #1e1e1e; }
+    #topbar h2 { margin: 0; font-size: 16px; }
+    #topbar .info { display: flex; align-items: center; gap: 12px; font-size: 14px; color: #bbb; }
+
+    #main { flex: 1; display: flex; min-height: 0; }
+    #videos { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-content: center; gap: 12px; padding: 12px; overflow-y: auto; }
+
+    .tile { position: relative; aspect-ratio: 16 / 9; background: #000; border: 3px solid transparent; border-radius: 12px; overflow: hidden; }
+    .tile.hablando { border-color: #4caf50; }
+    .tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    #localVideo { transform: scaleX(-1); }
+    #localVideo.pantalla { transform: none; }
+    .tile .nombre { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.6); font-size: 13px; }
+    .tile .estado { position: absolute; right: 8px; bottom: 8px; }
+    .tile .estado span { padding: 3px 8px; border-radius: 6px; background: #c62828; font-size: 12px; }
+    .tile .inicial { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: #2a2a2a; font-size: 48px; }
+    .tile.sin-camara .inicial { display: flex; }
+
+    #chat { width: 320px; display: none; flex-direction: column; background: #1b1b1b; }
+    #chat.abierto { display: flex; }
+    #mensajes { flex: 1; overflow-y: auto; padding: 12px; font-size: 14px; }
+    #mensajes p { margin: 0 0 8px; word-break: break-word; }
+    #mensajes b { color: #8ab4f8; }
+    #chatEntrada { display: flex; gap: 6px; padding: 10px; }
+    #chatEntrada input { flex: 1; min-width: 0; }
+
+    #controls { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; padding: 12px; background: #1e1e1e; }
+
+    @media (max-width: 700px) {
+      #chat { position: fixed; top: 52px; right: 0; bottom: 64px; left: 0; width: auto; z-index: 5; }
+    }
+  </style>
+</head>
+<body>
+  <div id="lobby">
+    <div class="caja">
+      <h2>Unirse a la sala</h2>
+      <video id="previewVideo" autoplay muted playsinline></video>
+      <input id="inputNombre" type="text" placeholder="Tu nombre" maxlength="30">
+      <select id="selCamara"></select>
+      <select id="selMic"></select>
+      <button id="btnEntrar" disabled>Entrar a la sala</button>
+    </div>
+  </div>
+
+  <div id="topbar">
+    <h2>Sala: <span id="nombreSala"></span></h2>
+    <div class="info">
+      <span id="contador"></span>
+      <button id="btnCopiar">Copiar enlace</button>
+    </div>
+  </div>
+
+  <div id="main">
+    <div id="videos">
+      <div class="tile" id="tile-local">
+        <video id="localVideo" autoplay muted playsinline></video>
+        <div class="inicial" id="inicialLocal"></div>
+        <div class="nombre" id="nombreLocal"></div>
+        <div class="estado"></div>
+      </div>
+    </div>
+
+    <aside id="chat">
+      <div id="mensajes"></div>
+      <div id="chatEntrada">
+        <input id="chatInput" type="text" placeholder="Escribe un mensaje" maxlength="500">
+        <button id="btnEnviar">Enviar</button>
+      </div>
+    </aside>
+  </div>
+
+  <div id="controls">
+    <button id="btnMic">Silenciar</button>
+    <button id="btnCamara">Apagar cámara</button>
+    <button id="btnPantalla">Compartir pantalla</button>
+    <button id="btnChat">Chat</button>
+    <button id="btnSalir">Salir</button>
+  </div>
+
+  <!-- Cliente de Socket.io servido automáticamente por Node -->
+  <script src="/socket.io/socket.io.js"></script>
+  <script>
+    const socket = io();
+    const videosGrid = document.getElementById('videos');
+    const localVideo = document.getElementById('localVideo');
+    const tileLocal = document.getElementById('tile-local');
+
+    // Usamos el parámetro ?room=nombre en la URL, o 'sala-general' por defecto
+    const urlParams = new URLSearchParams(window.location.search);
+    const roomId = urlParams.get('room') || 'sala-general';
+    document.getElementById('nombreSala').textContent = roomId;
+
+    let localStream;
+    let cameraTrack;
+    let screenTrack;
+    let audioCtx;
+    const peers = {}; // Guardará las conexiones RTCPeerConnection de cada usuario
+    const pendingCandidates = {}; // Candidatos ICE que llegan antes de la descripción remota
+    const usuarios = {}; // Nombre y estado (mic/cámara) de cada participante
+    const intervalos = {}; // Detectores de volumen por participante
+
+    // Servidores STUN públicos de Google para descubrir la IP pública
+    const rtcConfig = {
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    };
+
+    const lobby = document.getElementById('lobby');
+    const previewVideo = document.getElementById('previewVideo');
+    const inputNombre = document.getElementById('inputNombre');
+    const selCamara = document.getElementById('selCamara');
+    const selMic = document.getElementById('selMic');
+    const btnEntrar = document.getElementById('btnEntrar');
+
+    // 1. Iniciar cámara y micrófono (vista previa del lobby)
+    function pedirMedios(camId, micId) {
+      const audio = { echoCancellation: true, noiseSuppression: true };
+      if (micId) audio.deviceId = { exact: micId };
+      return navigator.mediaDevices.getUserMedia({
+        video: camId ? { deviceId: { exact: camId } } : true,
+        audio
+      });
+    }
+
+    async function init() {
+      try {
+        localStream = await pedirMedios();
+        previewVideo.srcObject = localStream;
+        await cargarDispositivos();
+        btnEntrar.disabled = false;
+      } catch (err) {
+        alert('Error al acceder a cámara/micrófono: ' + err.message);
+      }
+    }
+
+    function llenarSelect(select, dispositivos, actual) {
+      select.innerHTML = '';
+      dispositivos.forEach((d, i) => {
+        const opt = document.createElement('option');
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `Dispositivo ${i + 1}`;
+        opt.selected = d.deviceId === actual;
+        select.appendChild(opt);
+      });
+    }
+
+    async function cargarDispositivos() {
+      const lista = await navigator.mediaDevices.enumerateDevices();
+      const camActual = localStream.getVideoTracks()[0].getSettings().deviceId;
+      const micActual = localStream.getAudioTracks()[0].getSettings().deviceId;
+      llenarSelect(selCamara, lista.filter(d => d.kind === 'videoinput'), camActual);
+      llenarSelect(selMic, lista.filter(d => d.kind === 'audioinput'), micActual);
+    }
+
+    async function cambiarDispositivos() {
+      localStream.getTracks().forEach(track => track.stop());
+      try {
+        localStream = await pedirMedios(selCamara.value, selMic.value);
+        previewVideo.srcObject = localStream;
+      } catch (err) {
+        alert('No se pudo usar ese dispositivo: ' + err.message);
+      }
+    }
+
+    selCamara.addEventListener('change', cambiarDispositivos);
+    selMic.addEventListener('change', cambiarDispositivos);
+
+    btnEntrar.addEventListener('click', () => {
+      const nombre = inputNombre.value.trim() || 'Invitado';
+      cameraTrack = localStream.getVideoTracks()[0];
+      localVideo.srcObject = localStream;
+      document.getElementById('nombreLocal').textContent = nombre + ' (tú)';
+      document.getElementById('inicialLocal').textContent = nombre[0].toUpperCase();
+      lobby.style.display = 'none';
+      actualizarContador();
+      vigilarVolumen(localStream, tileLocal);
+      socket.emit('join-room', { roomId, name: nombre });
+    });
+
+    // Resalta el recuadro de quien está hablando
+    function vigilarVolumen(stream, tile) {
+      if (!stream.getAudioTracks().length) return null;
+      audioCtx = audioCtx || new AudioContext();
+      const analizador = audioCtx.createAnalyser();
+      analizador.fftSize = 512;
+      audioCtx.createMediaStreamSource(stream).connect(analizador);
+      const datos = new Uint8Array(analizador.frequencyBinCount);
+      return setInterval(() => {
+        analizador.getByteFrequencyData(datos);
+        const promedio = datos.reduce((a, b) => a + b, 0) / datos.length;
+        tile.classList.toggle('hablando', promedio > 20);
+      }, 200);
+    }
+
+    function actualizarContador() {
+      const total = document.querySelectorAll('.tile').length;
+      document.getElementById('contador').textContent = total + (total === 1 ? ' participante' : ' participantes');
+    }
+
+    function pintarEstado(tile, mic, cam) {
+      const estado = tile.querySelector('.estado');
+      estado.innerHTML = '';
+      if (!mic) {
+        const etiqueta = document.createElement('span');
+        etiqueta.textContent = 'Sin micrófono';
+        estado.appendChild(etiqueta);
+      }
+      tile.classList.toggle('sin-camara', !cam);
+    }
+
+    function obtenerTile(id) {
+      usuarios[id] = usuarios[id] || { name: 'Invitado', mic: true, cam: true };
+      let tile = document.getElementById(`tile-${id}`);
+      if (!tile) {
+        tile = document.createElement('div');
+        tile.className = 'tile';
+        tile.id = `tile-${id}`;
+        tile.innerHTML = '<video autoplay playsinline></video><div class="inicial"></div><div class="nombre"></div><div class="estado"></div>';
+        tile.querySelector('.nombre').textContent = usuarios[id].name;
+        tile.querySelector('.inicial').textContent = usuarios[id].name[0].toUpperCase();
+        videosGrid.appendChild(tile);
+        pintarEstado(tile, usuarios[id].mic, usuarios[id].cam);
+        actualizarContador();
+      }
+      return tile;
+    }
+
+    // 2. Crear una conexión P2P con otro usuario
+    function createPeerConnection(remoteSocketId) {
+      const pc = new RTCPeerConnection(rtcConfig);
+      peers[remoteSocketId] = pc;
+
+      // Agregar nuestras pistas de audio/video a la conexión
+      localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+      // Enviar candidatos ICE al otro usuario vía servidor de señalización
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          socket.emit('signal', {
+            to: remoteSocketId,
+            signal: { type: 'candidate', candidate: event.candidate }
+          });
+        }
+      };
+
+      // Cuando recibimos el video del otro usuario, mostrarlo en su recuadro
+      pc.ontrack = (event) => {
+        const tile = obtenerTile(remoteSocketId);
+        tile.querySelector('video').srcObject = event.streams[0];
+        if (event.track.kind === 'audio' && !intervalos[remoteSocketId]) {
+          intervalos[remoteSocketId] = vigilarVolumen(new MediaStream([event.track]), tile);
+        }
+      };
+
+      return pc;
+    }
+
+    // Nombres y estados de los que ya estaban en la sala
+    socket.on('room-users', (lista) => {
+      lista.forEach(u => {
+        usuarios[u.id] = { name: u.name, mic: u.mic, cam: u.cam };
+        obtenerTile(u.id);
+      });
+    });
+
+    // 3. Cuando un nuevo usuario entra a la sala, nosotros iniciamos la oferta (Offer)
+    socket.on('user-joined', async ({ id, name }) => {
+      usuarios[id] = { name, mic: true, cam: true };
+      obtenerTile(id);
+      const pc = createPeerConnection(id);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.emit('signal', {
+        to: id,
+        signal: { type: 'sdp', description: pc.localDescription }
+      });
+    });
+
+    // 4. Recibir ofertas, respuestas o candidatos ICE
+    socket.on('signal', async ({ from, signal }) => {
+      let pc = peers[from];
+      if (!pc) {
+        pc = createPeerConnection(from);
+      }
+
+      if (signal.type === 'sdp') {
+        await pc.setRemoteDescription(new RTCSessionDescription(signal.description));
+        const pendientes = pendingCandidates[from] || [];
+        for (const c of pendientes) {
+          await pc.addIceCandidate(new RTCIceCandidate(c));
+        }
+        delete pendingCandidates[from];
+        // Si recibimos una oferta, respondemos con un Answer
+        if (signal.description.type === 'offer') {
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          socket.emit('signal', {
+            to: from,
+            signal: { type: 'sdp', description: pc.localDescription }
+          });
+        }
+      } else if (signal.type === 'candidate') {
+        if (pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+        } else {
+          (pendingCandidates[from] = pendingCandidates[from] || []).push(signal.candidate);
+        }
+      }
+    });
+
+    socket.on('user-state', ({ id, mic, cam }) => {
+      if (!usuarios[id]) return;
+      usuarios[id].mic = mic;
+      usuarios[id].cam = cam;
+      pintarEstado(obtenerTile(id), mic, cam);
+    });
+
+    // 5. Limpiar video cuando alguien sale
+    socket.on('user-left', (remoteSocketId) => {
+      if (peers[remoteSocketId]) {
+        peers[remoteSocketId].close();
+        delete peers[remoteSocketId];
+      }
+      delete pendingCandidates[remoteSocketId];
+      clearInterval(intervalos[remoteSocketId]);
+      delete intervalos[remoteSocketId];
+      delete usuarios[remoteSocketId];
+      const tile = document.getElementById(`tile-${remoteSocketId}`);
+      if (tile) tile.remove();
+      actualizarContador();
+    });
+
+    socket.on('room-full', () => {
+      alert('La sala ya tiene el máximo de participantes.');
+      lobby.style.display = 'flex';
+    });
+
+    const btnMic = document.getElementById('btnMic');
+    const btnCamara = document.getElementById('btnCamara');
+    const btnPantalla = document.getElementById('btnPantalla');
+    const btnChat = document.getElementById('btnChat');
+    const btnSalir = document.getElementById('btnSalir');
+
+    if (!navigator.mediaDevices.getDisplayMedia) {
+      btnPantalla.disabled = true;
+    }
+
+    function enviarEstado() {
+      const mic = localStream.getAudioTracks()[0].enabled;
+      const cam = cameraTrack.enabled || !!screenTrack;
+      pintarEstado(tileLocal, mic, cam);
+      socket.emit('user-state', { mic, cam });
+    }
+
+    btnMic.addEventListener('click', () => {
+      const track = localStream.getAudioTracks()[0];
+      track.enabled = !track.enabled;
+      btnMic.textContent = track.enabled ? 'Silenciar' : 'Activar micrófono';
+      btnMic.classList.toggle('activo', !track.enabled);
+      enviarEstado();
+    });
+
+    btnCamara.addEventListener('click', () => {
+      cameraTrack.enabled = !cameraTrack.enabled;
+      btnCamara.textContent = cameraTrack.enabled ? 'Apagar cámara' : 'Encender cámara';
+      btnCamara.classList.toggle('activo', !cameraTrack.enabled);
+      enviarEstado();
+    });
+
+    // Cambia la pista de video local y la de todas las conexiones activas
+    function reemplazarVideo(nueva) {
+      const actual = localStream.getVideoTracks()[0];
+      localStream.removeTrack(actual);
+      localStream.addTrack(nueva);
+      Object.values(peers).forEach(pc => {
+        const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (sender) sender.replaceTrack(nueva);
+      });
+    }
+
+    async function iniciarPantalla() {
+      try {
+        const display = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        screenTrack = display.getVideoTracks()[0];
+      } catch (err) {
+        return;
+      }
+      reemplazarVideo(screenTrack);
+      screenTrack.onended = detenerPantalla;
+      localVideo.classList.add('pantalla');
+      btnCamara.disabled = true;
+      btnPantalla.textContent = 'Dejar de compartir';
+      btnPantalla.classList.add('activo');
+      enviarEstado();
+    }
+
+    function detenerPantalla() {
+      if (!screenTrack) return;
+      screenTrack.stop();
+      screenTrack = null;
+      reemplazarVideo(cameraTrack);
+      localVideo.classList.remove('pantalla');
+      btnCamara.disabled = false;
+      btnPantalla.textContent = 'Compartir pantalla';
+      btnPantalla.classList.remove('activo');
+      enviarEstado();
+    }
+
+    btnPantalla.addEventListener('click', () => {
+      if (screenTrack) {
+        detenerPantalla();
+      } else {
+        iniciarPantalla();
+      }
+    });
+
+    // Chat de la sala
+    const chatPanel = document.getElementById('chat');
+    const mensajes = document.getElementById('mensajes');
+    const chatInput = document.getElementById('chatInput');
+
+    function enviarChat() {
+      const texto = chatInput.value.trim();
+      if (!texto) return;
+      socket.emit('chat', texto);
+      chatInput.value = '';
+    }
+
+    document.getElementById('btnEnviar').addEventListener('click', enviarChat);
+    chatInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') enviarChat();
+    });
+
+    btnChat.addEventListener('click', () => {
+      chatPanel.classList.toggle('abierto');
+      btnChat.classList.remove('nuevo');
+      if (chatPanel.classList.contains('abierto')) chatInput.focus();
+    });
+
+    socket.on('chat', ({ id, name, text }) => {
+      const p = document.createElement('p');
+      const autor = document.createElement('b');
+      autor.textContent = name + ': ';
+      p.appendChild(autor);
+      p.appendChild(document.createTextNode(text));
+      mensajes.appendChild(p);
+      mensajes.scrollTop = mensajes.scrollHeight;
+      if (!chatPanel.classList.contains('abierto') && id !== socket.id) {
+        btnChat.classList.add('nuevo');
+      }
+    });
+
+    document.getElementById('btnCopiar').addEventListener('click', () => {
+      navigator.clipboard.writeText(window.location.href).then(() => {
+        const boton = document.getElementById('btnCopiar');
+        boton.textContent = 'Enlace copiado';
+        setTimeout(() => { boton.textContent = 'Copiar enlace'; }, 1500);
+      });
+    });
+
+    btnSalir.addEventListener('click', () => {
+      Object.values(peers).forEach(pc => pc.close());
+      Object.values(intervalos).forEach(clearInterval);
+      localStream.getTracks().forEach(track => track.stop());
+      if (screenTrack) screenTrack.stop();
+      socket.disconnect();
+      document.body.innerHTML = '<h2>Saliste de la sala</h2><p><a href="" style="color:#8ab4f8">Volver a entrar</a></p>';
+    });
+
+    init();
+  </script>
+</body>
+</html>
