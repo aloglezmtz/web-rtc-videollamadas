@@ -1,83 +1,46 @@
 const express = require('express');
-const http = require('http');
-const { Server } = require('socket.io');
+const path = require('path');
+const crypto = require('crypto');
+const { AccessToken } = require('livekit-server-sdk');
 
 const app = express();
-const server = http.createServer(app);
-const io = new Server(server);
 
-const MAX_USUARIOS = 6;
+const LIVEKIT_URL = process.env.LIVEKIT_URL || 'ws://localhost:7880';
+const API_KEY = process.env.LIVEKIT_API_KEY || 'devkey';
+const API_SECRET = process.env.LIVEKIT_API_SECRET || 'secret';
 
-// Servir los archivos de la carpeta 'public'
 app.use(express.static('public'));
 
-io.on('connection', (socket) => {
-  console.log('Usuario conectado:', socket.id);
+// Cliente de LiveKit servido desde node_modules
+app.get('/livekit-client.js', (req, res) => {
+  res.sendFile(path.join(__dirname, 'node_modules/livekit-client/dist/livekit-client.umd.js'));
+});
 
-  // Cuando un usuario entra a una sala
-  socket.on('join-room', ({ roomId, name }) => {
-    const sala = io.sockets.adapter.rooms.get(roomId);
-    if (sala && sala.size >= MAX_USUARIOS) {
-      socket.emit('room-full');
-      return;
-    }
+// Genera el token de acceso para entrar a una sala
+app.get('/token', async (req, res) => {
+  const room = String(req.query.room || '').trim();
+  const name = String(req.query.name || 'Invitado').trim().slice(0, 30) || 'Invitado';
+  if (!room) {
+    return res.status(400).json({ error: 'Falta el nombre de la sala' });
+  }
 
-    socket.data.roomId = roomId;
-    socket.data.name = String(name || 'Invitado').slice(0, 30);
-    socket.data.mic = true;
-    socket.data.cam = true;
-
-    // Lista de quienes ya estaban, para que el nuevo conozca sus nombres y estados
-    const existentes = [];
-    if (sala) {
-      for (const id of sala) {
-        const otro = io.sockets.sockets.get(id);
-        existentes.push({ id, name: otro.data.name, mic: otro.data.mic, cam: otro.data.cam });
-      }
-    }
-    socket.emit('room-users', existentes);
-
-    socket.join(roomId);
-    // Avisar a los que ya estaban en la sala que llegó alguien nuevo
-    socket.to(roomId).emit('user-joined', { id: socket.id, name: socket.data.name });
+  const token = new AccessToken(API_KEY, API_SECRET, {
+    identity: crypto.randomUUID(),
+    name,
+    ttl: '2h'
+  });
+  token.addGrant({
+    room,
+    roomJoin: true,
+    canPublish: true,
+    canSubscribe: true,
+    canPublishData: true
   });
 
-  // Reenviar mensajes de señalización (Offer, Answer, ICE Candidates) al destinatario específico
-  socket.on('signal', ({ to, signal }) => {
-    io.to(to).emit('signal', { from: socket.id, signal });
-  });
-
-  // Estado de micrófono y cámara de cada participante
-  socket.on('user-state', ({ mic, cam }) => {
-    const roomId = socket.data.roomId;
-    if (!roomId) return;
-    socket.data.mic = !!mic;
-    socket.data.cam = !!cam;
-    socket.to(roomId).emit('user-state', { id: socket.id, mic: socket.data.mic, cam: socket.data.cam });
-  });
-
-  // Chat de la sala
-  socket.on('chat', (text) => {
-    const roomId = socket.data.roomId;
-    if (!roomId) return;
-    io.to(roomId).emit('chat', {
-      id: socket.id,
-      name: socket.data.name,
-      text: String(text).slice(0, 500)
-    });
-  });
-
-  // Avisar cuando alguien se desconecta
-  socket.on('disconnecting', () => {
-    for (const room of socket.rooms) {
-      if (room !== socket.id) {
-        socket.to(room).emit('user-left', socket.id);
-      }
-    }
-  });
+  res.json({ token: await token.toJwt(), url: LIVEKIT_URL });
 });
 
 const PORT = process.env.PORT || 3000;
-server.listen(PORT, () => {
+app.listen(PORT, () => {
   console.log(`Servidor corriendo en http://localhost:${PORT}`);
 });
