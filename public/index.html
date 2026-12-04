@@ -3,52 +3,85 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Videollamada Grupal LiveKit</title>
+  <title>Videollamada Grupal WebRTC</title>
   <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #171a21;
+      --panel-2: #1f232d;
+      --borde: rgba(255, 255, 255, 0.08);
+      --texto: #e8eaf0;
+      --suave: #9aa3b2;
+      --acento: #6c8cff;
+      --ok: #3fb950;
+      --peligro: #e5484d;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: sans-serif; background: #121212; color: white; height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
-    button { padding: 10px 16px; border: none; border-radius: 6px; background: #333; color: white; font-size: 14px; cursor: pointer; }
-    button:hover { background: #444; }
-    button.activo { background: #c62828; }
-    button.nuevo { background: #1565c0; }
+    body { margin: 0; font-family: 'Segoe UI', system-ui, sans-serif; color-scheme: dark; background: var(--bg); color: var(--texto); height: 100vh; height: 100dvh; display: flex; flex-direction: column; }
+    ::-webkit-scrollbar { width: 8px; }
+    ::-webkit-scrollbar-thumb { background: #2c313c; border-radius: 4px; }
+
+    button { padding: 10px 18px; border: 1px solid var(--borde); border-radius: 999px; background: var(--panel-2); color: var(--texto); font-size: 14px; cursor: pointer; transition: background 0.15s, transform 0.1s; }
+    button:hover { background: #2a2f3b; }
+    button:active { transform: scale(0.97); }
+    button.activo { background: var(--peligro); border-color: transparent; }
+    button.nuevo { background: var(--acento); border-color: transparent; }
     button:disabled { opacity: 0.4; cursor: default; }
-    input, select { padding: 10px; border: 1px solid #444; border-radius: 6px; background: #1e1e1e; color: white; font-size: 14px; }
+    input, select { padding: 11px 14px; border: 1px solid var(--borde); border-radius: 10px; background: var(--panel-2); color: var(--texto); font-size: 14px; outline: none; }
+    input:focus, select:focus { border-color: var(--acento); }
 
-    #lobby { position: fixed; inset: 0; z-index: 10; background: #121212; display: flex; align-items: center; justify-content: center; }
-    #lobby .caja { width: min(92vw, 420px); display: flex; flex-direction: column; gap: 12px; }
-    #lobby h2 { margin: 0; text-align: center; }
-    #previewVideo { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 12px; background: #000; transform: scaleX(-1); }
+    #lobby { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 30% 20%, #1b2340, var(--bg) 60%); }
+    #lobby .caja { width: min(92vw, 440px); display: flex; flex-direction: column; gap: 14px; padding: 24px; border: 1px solid var(--borde); border-radius: 20px; background: var(--panel); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+    #lobby h2 { margin: 0; text-align: center; font-weight: 600; }
+    #lobby button { background: var(--acento); border-color: transparent; font-weight: 600; }
+    #lobby button:disabled { background: var(--panel-2); }
+    #previewVideo { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 14px; background: #000; transform: scaleX(-1); }
 
-    #topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; background: #1e1e1e; }
-    #topbar h2 { margin: 0; font-size: 16px; }
-    #topbar .info { display: flex; align-items: center; gap: 12px; font-size: 14px; color: #bbb; }
+    #topbar { height: 56px; display: flex; align-items: center; justify-content: space-between; padding: 0 18px; background: rgba(23, 26, 33, 0.9); border-bottom: 1px solid var(--borde); }
+    #topbar h2 { margin: 0; font-size: 15px; font-weight: 600; }
+    #topbar h2 span { color: var(--acento); }
+    #topbar .info { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--suave); }
+    #topbar button { padding: 7px 14px; font-size: 13px; }
+    #reloj { font-variant-numeric: tabular-nums; }
 
     #main { flex: 1; display: flex; min-height: 0; }
-    #videos { flex: 1; display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-content: center; gap: 12px; padding: 12px; overflow-y: auto; }
+    #videos { flex: 1; display: grid; grid-template-columns: 1fr; align-content: center; gap: 14px; padding: 14px; overflow-y: auto; }
+    @media (min-width: 800px) {
+      #videos { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+      #videos[data-total="1"] { grid-template-columns: minmax(0, 960px); justify-content: center; }
+      #videos[data-total="2"], #videos[data-total="3"], #videos[data-total="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #videos[data-total="5"], #videos[data-total="6"], #videos[data-total="7"], #videos[data-total="8"], #videos[data-total="9"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
 
-    .tile { position: relative; aspect-ratio: 16 / 9; background: #000; border: 3px solid transparent; border-radius: 12px; overflow: hidden; }
-    .tile.hablando { border-color: #4caf50; }
+    .tile { position: relative; aspect-ratio: 16 / 9; background: #000; border: 2px solid var(--borde); border-radius: 16px; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; animation: aparecer 0.25s ease; }
+    .tile.hablando { border-color: var(--ok); animation: aparecer 0.25s ease, pulso 1.4s ease-in-out infinite; }
     .tile video { width: 100%; height: 100%; object-fit: cover; display: block; }
-    .tile.espejo video { transform: scaleX(-1); }
+    #localVideo, .tile.espejo video { transform: scaleX(-1); }
+    #localVideo.pantalla { transform: none; }
     .tile.tile-pantalla video { object-fit: contain; }
-    .tile .nombre { position: absolute; left: 8px; bottom: 8px; padding: 3px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.6); font-size: 13px; }
-    .tile .estado { position: absolute; right: 8px; bottom: 8px; }
-    .tile .estado span { padding: 3px 8px; border-radius: 6px; background: #c62828; font-size: 12px; }
-    .tile .inicial { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: #2a2a2a; font-size: 48px; }
+    .tile .nombre { position: absolute; left: 10px; bottom: 10px; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 10px; border: 1px solid var(--borde); border-radius: 999px; background: rgba(15, 17, 21, 0.55); backdrop-filter: blur(8px); font-size: 13px; }
+    .tile .estado { position: absolute; right: 10px; bottom: 10px; }
+    .tile .estado span { padding: 4px 10px; border-radius: 999px; background: var(--peligro); font-size: 12px; }
+    .tile .inicial { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; font-size: 56px; font-weight: 600; background: linear-gradient(135deg, hsl(var(--hue, 220) 55% 36%), hsl(calc(var(--hue, 220) + 40) 55% 20%)); }
     .tile.sin-camara .inicial { display: flex; }
 
-    #chat { width: 320px; display: none; flex-direction: column; background: #1b1b1b; }
+    #chat { width: 330px; display: none; flex-direction: column; background: var(--panel); border-left: 1px solid var(--borde); }
     #chat.abierto { display: flex; }
-    #mensajes { flex: 1; overflow-y: auto; padding: 12px; font-size: 14px; }
-    #mensajes p { margin: 0 0 8px; word-break: break-word; }
-    #mensajes b { color: #8ab4f8; }
-    #chatEntrada { display: flex; gap: 6px; padding: 10px; }
+    #mensajes { flex: 1; overflow-y: auto; padding: 14px; font-size: 14px; }
+    #mensajes p { margin: 0 0 8px; padding: 8px 12px; border-radius: 12px; background: var(--panel-2); word-break: break-word; }
+    #mensajes b { color: var(--acento); }
+    #chatEntrada { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--borde); }
     #chatEntrada input { flex: 1; min-width: 0; }
 
-    #controls { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; padding: 12px; background: #1e1e1e; }
+    #controls { align-self: center; display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; max-width: calc(100% - 16px); margin: 4px 0 14px; padding: 8px; border: 1px solid var(--borde); border-radius: 999px; background: rgba(23, 26, 33, 0.85); backdrop-filter: blur(12px); box-shadow: 0 8px 30px rgba(0, 0, 0, 0.4); }
+
+    @keyframes aparecer { from { opacity: 0; transform: scale(0.96); } to { opacity: 1; transform: none; } }
+    @keyframes pulso { 0%, 100% { box-shadow: 0 0 0 0 rgba(63, 185, 80, 0.35); } 50% { box-shadow: 0 0 0 6px rgba(63, 185, 80, 0); } }
+    @media (prefers-reduced-motion: reduce) { .tile, .tile.hablando { animation: none; } }
 
     @media (max-width: 700px) {
-      #chat { position: fixed; top: 52px; right: 0; bottom: 64px; left: 0; width: auto; z-index: 5; }
+      #chat { position: fixed; top: 56px; right: 0; bottom: 76px; left: 0; width: auto; z-index: 5; }
+      #controls { border-radius: 24px; }
     }
   </style>
 </head>
@@ -67,13 +100,21 @@
   <div id="topbar">
     <h2>Sala: <span id="nombreSala"></span></h2>
     <div class="info">
+      <span id="reloj">00:00</span>
       <span id="contador"></span>
       <button id="btnCopiar">Copiar enlace</button>
     </div>
   </div>
 
   <div id="main">
-    <div id="videos"></div>
+    <div id="videos">
+      <div class="tile" id="tile-local">
+        <video id="localVideo" autoplay muted playsinline></video>
+        <div class="inicial" id="inicialLocal"></div>
+        <div class="nombre" id="nombreLocal"></div>
+        <div class="estado"></div>
+      </div>
+    </div>
 
     <aside id="chat">
       <div id="mensajes"></div>
@@ -92,19 +133,32 @@
     <button id="btnSalir">Salir</button>
   </div>
 
-  <script src="/livekit-client.js"></script>
+  <!-- Cliente de Socket.io servido automáticamente por Node -->
+  <script src="/socket.io/socket.io.js"></script>
   <script>
-    const { Room, RoomEvent, Track } = LivekitClient;
-
+    const socket = io();
     const videosGrid = document.getElementById('videos');
+    const localVideo = document.getElementById('localVideo');
+    const tileLocal = document.getElementById('tile-local');
 
     // Usamos el parámetro ?room=nombre en la URL, o 'sala-general' por defecto
     const urlParams = new URLSearchParams(window.location.search);
     const roomId = urlParams.get('room') || 'sala-general';
     document.getElementById('nombreSala').textContent = roomId;
 
-    let room;
-    let previewStream;
+    let localStream;
+    let cameraTrack;
+    let screenTrack;
+    let audioCtx;
+    const peers = {}; // Guardará las conexiones RTCPeerConnection de cada usuario
+    const pendingCandidates = {}; // Candidatos ICE que llegan antes de la descripción remota
+    const usuarios = {}; // Nombre y estado (mic/cámara) de cada participante
+    const intervalos = {}; // Detectores de volumen por participante
+
+    // Servidores STUN públicos de Google para descubrir la IP pública
+    const rtcConfig = {
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }]
+    };
 
     const lobby = document.getElementById('lobby');
     const previewVideo = document.getElementById('previewVideo');
@@ -113,7 +167,7 @@
     const selMic = document.getElementById('selMic');
     const btnEntrar = document.getElementById('btnEntrar');
 
-    // 1. Vista previa de cámara y micrófono en el lobby
+    // 1. Iniciar cámara y micrófono (vista previa del lobby)
     function pedirMedios(camId, micId) {
       const audio = { echoCancellation: true, noiseSuppression: true };
       if (micId) audio.deviceId = { exact: micId };
@@ -125,8 +179,8 @@
 
     async function init() {
       try {
-        previewStream = await pedirMedios();
-        previewVideo.srcObject = previewStream;
+        localStream = await pedirMedios();
+        previewVideo.srcObject = localStream;
         await cargarDispositivos();
         btnEntrar.disabled = false;
       } catch (err) {
@@ -147,17 +201,17 @@
 
     async function cargarDispositivos() {
       const lista = await navigator.mediaDevices.enumerateDevices();
-      const camActual = previewStream.getVideoTracks()[0].getSettings().deviceId;
-      const micActual = previewStream.getAudioTracks()[0].getSettings().deviceId;
+      const camActual = localStream.getVideoTracks()[0].getSettings().deviceId;
+      const micActual = localStream.getAudioTracks()[0].getSettings().deviceId;
       llenarSelect(selCamara, lista.filter(d => d.kind === 'videoinput'), camActual);
       llenarSelect(selMic, lista.filter(d => d.kind === 'audioinput'), micActual);
     }
 
     async function cambiarDispositivos() {
-      previewStream.getTracks().forEach(track => track.stop());
+      localStream.getTracks().forEach(track => track.stop());
       try {
-        previewStream = await pedirMedios(selCamara.value, selMic.value);
-        previewVideo.srcObject = previewStream;
+        localStream = await pedirMedios(selCamara.value, selMic.value);
+        previewVideo.srcObject = localStream;
       } catch (err) {
         alert('No se pudo usar ese dispositivo: ' + err.message);
       }
@@ -166,9 +220,56 @@
     selCamara.addEventListener('change', cambiarDispositivos);
     selMic.addEventListener('change', cambiarDispositivos);
 
-    // 2. Recuadros de video
+    btnEntrar.addEventListener('click', () => {
+      const nombre = inputNombre.value.trim() || 'Invitado';
+      cameraTrack = localStream.getVideoTracks()[0];
+      localVideo.srcObject = localStream;
+      document.getElementById('nombreLocal').textContent = nombre + ' (tú)';
+      document.getElementById('inicialLocal').textContent = nombre[0].toUpperCase();
+      tileLocal.style.setProperty('--hue', colorDe(nombre));
+      lobby.style.display = 'none';
+      iniciarReloj();
+      actualizarContador();
+      vigilarVolumen(localStream, tileLocal);
+      socket.emit('join-room', { roomId, name: nombre });
+    });
+
+    // Resalta el recuadro de quien está hablando
+    function vigilarVolumen(stream, tile) {
+      if (!stream.getAudioTracks().length) return null;
+      audioCtx = audioCtx || new AudioContext();
+      const analizador = audioCtx.createAnalyser();
+      analizador.fftSize = 512;
+      audioCtx.createMediaStreamSource(stream).connect(analizador);
+      const datos = new Uint8Array(analizador.frequencyBinCount);
+      return setInterval(() => {
+        analizador.getByteFrequencyData(datos);
+        const promedio = datos.reduce((a, b) => a + b, 0) / datos.length;
+        tile.classList.toggle('hablando', promedio > 20);
+      }, 200);
+    }
+
+    function colorDe(nombre) {
+      let h = 0;
+      for (const c of nombre) h = (h * 31 + c.charCodeAt(0)) % 360;
+      return h;
+    }
+
+    let relojId;
+    function iniciarReloj() {
+      clearInterval(relojId);
+      const inicio = Date.now();
+      const reloj = document.getElementById('reloj');
+      relojId = setInterval(() => {
+        const seg = Math.floor((Date.now() - inicio) / 1000);
+        const min = String(Math.floor(seg / 60)).padStart(2, '0');
+        reloj.textContent = min + ':' + String(seg % 60).padStart(2, '0');
+      }, 1000);
+    }
+
     function actualizarContador() {
-      const total = document.querySelectorAll('.tile:not(.tile-pantalla)').length;
+      const total = document.querySelectorAll('.tile').length;
+      videosGrid.dataset.total = total;
       document.getElementById('contador').textContent = total + (total === 1 ? ' participante' : ' participantes');
     }
 
@@ -183,142 +284,134 @@
       tile.classList.toggle('sin-camara', !cam);
     }
 
-    function obtenerTile(clave, nombre, opciones = {}) {
-      let tile = document.getElementById(`tile-${clave}`);
+    function obtenerTile(id) {
+      usuarios[id] = usuarios[id] || { name: 'Invitado', mic: true, cam: true };
+      let tile = document.getElementById(`tile-${id}`);
       if (!tile) {
         tile = document.createElement('div');
         tile.className = 'tile';
-        tile.id = `tile-${clave}`;
-        if (opciones.espejo) tile.classList.add('espejo');
-        if (opciones.pantalla) tile.classList.add('tile-pantalla');
+        tile.id = `tile-${id}`;
         tile.innerHTML = '<video autoplay playsinline></video><div class="inicial"></div><div class="nombre"></div><div class="estado"></div>';
-        tile.querySelector('video').muted = !!opciones.local;
-        tile.querySelector('.nombre').textContent = nombre;
-        tile.querySelector('.inicial').textContent = nombre[0].toUpperCase();
+        tile.querySelector('.nombre').textContent = usuarios[id].name;
+        tile.querySelector('.inicial').textContent = usuarios[id].name[0].toUpperCase();
+        tile.style.setProperty('--hue', colorDe(usuarios[id].name));
         videosGrid.appendChild(tile);
+        pintarEstado(tile, usuarios[id].mic, usuarios[id].cam);
         actualizarContador();
       }
       return tile;
     }
 
-    function quitarTile(clave) {
-      const tile = document.getElementById(`tile-${clave}`);
-      if (tile) tile.remove();
-      actualizarContador();
-    }
+    // 2. Crear una conexión P2P con otro usuario
+    function createPeerConnection(remoteSocketId) {
+      const pc = new RTCPeerConnection(rtcConfig);
+      peers[remoteSocketId] = pc;
 
-    function esLocal(participante) {
-      return participante === room.localParticipant;
-    }
+      // Agregar nuestras pistas de audio/video a la conexión
+      localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
 
-    function tilePrincipal(participante) {
-      const local = esLocal(participante);
-      const nombre = (participante.name || 'Invitado') + (local ? ' (tú)' : '');
-      return obtenerTile(participante.identity, nombre, { local, espejo: local });
-    }
-
-    function pintarParticipante(participante) {
-      const tile = tilePrincipal(participante);
-      pintarEstado(tile, participante.isMicrophoneEnabled, participante.isCameraEnabled);
-    }
-
-    function engancharTrack(track, participante) {
-      const local = esLocal(participante);
-      if (track.source === Track.Source.ScreenShare) {
-        const nombre = (participante.name || 'Invitado') + ' (pantalla)';
-        const tile = obtenerTile(participante.identity + '-pantalla', nombre, { local, pantalla: true });
-        track.attach(tile.querySelector('video'));
-        return;
-      }
-      if (local && track.kind === 'audio') return;
-      track.attach(tilePrincipal(participante).querySelector('video'));
-    }
-
-    function soltarTrack(track, participante) {
-      track.detach();
-      if (track.source === Track.Source.ScreenShare) {
-        quitarTile(participante.identity + '-pantalla');
-      }
-    }
-
-    // 3. Eventos de la sala
-    function registrarEventos() {
-      room
-        .on(RoomEvent.ParticipantConnected, pintarParticipante)
-        .on(RoomEvent.ParticipantDisconnected, (participante) => {
-          quitarTile(participante.identity);
-          quitarTile(participante.identity + '-pantalla');
-        })
-        .on(RoomEvent.TrackSubscribed, (track, pub, participante) => {
-          engancharTrack(track, participante);
-          pintarParticipante(participante);
-        })
-        .on(RoomEvent.TrackUnsubscribed, (track, pub, participante) => {
-          soltarTrack(track, participante);
-        })
-        .on(RoomEvent.LocalTrackPublished, (pub, participante) => {
-          engancharTrack(pub.track, participante);
-          pintarParticipante(participante);
-          actualizarBotones();
-        })
-        .on(RoomEvent.LocalTrackUnpublished, (pub, participante) => {
-          if (pub.track) soltarTrack(pub.track, participante);
-          pintarParticipante(participante);
-          actualizarBotones();
-        })
-        .on(RoomEvent.TrackMuted, (pub, participante) => pintarParticipante(participante))
-        .on(RoomEvent.TrackUnmuted, (pub, participante) => pintarParticipante(participante))
-        .on(RoomEvent.ActiveSpeakersChanged, (hablando) => {
-          document.querySelectorAll('.tile:not(.tile-pantalla)').forEach(tile => {
-            const identidad = tile.id.replace('tile-', '');
-            tile.classList.toggle('hablando', hablando.some(p => p.identity === identidad));
+      // Enviar candidatos ICE al otro usuario vía servidor de señalización
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          socket.emit('signal', {
+            to: remoteSocketId,
+            signal: { type: 'candidate', candidate: event.candidate }
           });
-        })
-        .on(RoomEvent.DataReceived, (payload, participante, kind, topic) => {
-          if (topic !== 'chat') return;
-          agregarMensaje(participante ? participante.name : 'Invitado', new TextDecoder().decode(payload), false);
-        })
-        .on(RoomEvent.Disconnected, mostrarSalida);
+        }
+      };
+
+      // Cuando recibimos el video del otro usuario, mostrarlo en su recuadro
+      pc.ontrack = (event) => {
+        const tile = obtenerTile(remoteSocketId);
+        tile.querySelector('video').srcObject = event.streams[0];
+        if (event.track.kind === 'audio' && !intervalos[remoteSocketId]) {
+          intervalos[remoteSocketId] = vigilarVolumen(new MediaStream([event.track]), tile);
+        }
+      };
+
+      return pc;
     }
 
-    btnEntrar.addEventListener('click', async () => {
-      const nombre = inputNombre.value.trim() || 'Invitado';
-      btnEntrar.disabled = true;
+    // Nombres y estados de los que ya estaban en la sala
+    socket.on('room-users', (lista) => {
+      lista.forEach(u => {
+        usuarios[u.id] = { name: u.name, mic: u.mic, cam: u.cam };
+        obtenerTile(u.id);
+      });
+    });
 
-      // Liberar la cámara antes de que LiveKit la tome
-      previewStream.getTracks().forEach(track => track.stop());
+    // 3. Cuando un nuevo usuario entra a la sala, nosotros iniciamos la oferta (Offer)
+    socket.on('user-joined', async ({ id, name }) => {
+      usuarios[id] = { name, mic: true, cam: true };
+      obtenerTile(id);
+      const pc = createPeerConnection(id);
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      socket.emit('signal', {
+        to: id,
+        signal: { type: 'sdp', description: pc.localDescription }
+      });
+    });
 
-      try {
-        const resp = await fetch(`/token?room=${encodeURIComponent(roomId)}&name=${encodeURIComponent(nombre)}`);
-        const { token, url } = await resp.json();
+    // 4. Recibir ofertas, respuestas o candidatos ICE
+    socket.on('signal', async ({ from, signal }) => {
+      let pc = peers[from];
+      if (!pc) {
+        pc = createPeerConnection(from);
+      }
 
-        room = new Room({
-          adaptiveStream: true,
-          dynacast: true,
-          videoCaptureDefaults: { deviceId: selCamara.value },
-          audioCaptureDefaults: { deviceId: selMic.value, echoCancellation: true, noiseSuppression: true }
-        });
-        registrarEventos();
-
-        await room.connect(url, token);
-        await room.localParticipant.enableCameraAndMicrophone();
-
-        lobby.style.display = 'none';
-        pintarParticipante(room.localParticipant);
-        room.remoteParticipants.forEach(participante => {
-          pintarParticipante(participante);
-          participante.trackPublications.forEach(pub => {
-            if (pub.track) engancharTrack(pub.track, participante);
+      if (signal.type === 'sdp') {
+        await pc.setRemoteDescription(new RTCSessionDescription(signal.description));
+        const pendientes = pendingCandidates[from] || [];
+        for (const c of pendientes) {
+          await pc.addIceCandidate(new RTCIceCandidate(c));
+        }
+        delete pendingCandidates[from];
+        // Si recibimos una oferta, respondemos con un Answer
+        if (signal.description.type === 'offer') {
+          const answer = await pc.createAnswer();
+          await pc.setLocalDescription(answer);
+          socket.emit('signal', {
+            to: from,
+            signal: { type: 'sdp', description: pc.localDescription }
           });
-        });
-      } catch (err) {
-        alert('No se pudo entrar a la sala: ' + err.message);
-        btnEntrar.disabled = false;
-        init();
+        }
+      } else if (signal.type === 'candidate') {
+        if (pc.remoteDescription) {
+          await pc.addIceCandidate(new RTCIceCandidate(signal.candidate));
+        } else {
+          (pendingCandidates[from] = pendingCandidates[from] || []).push(signal.candidate);
+        }
       }
     });
 
-    // 4. Controles
+    socket.on('user-state', ({ id, mic, cam }) => {
+      if (!usuarios[id]) return;
+      usuarios[id].mic = mic;
+      usuarios[id].cam = cam;
+      pintarEstado(obtenerTile(id), mic, cam);
+    });
+
+    // 5. Limpiar video cuando alguien sale
+    socket.on('user-left', (remoteSocketId) => {
+      if (peers[remoteSocketId]) {
+        peers[remoteSocketId].close();
+        delete peers[remoteSocketId];
+      }
+      delete pendingCandidates[remoteSocketId];
+      clearInterval(intervalos[remoteSocketId]);
+      delete intervalos[remoteSocketId];
+      delete usuarios[remoteSocketId];
+      const tile = document.getElementById(`tile-${remoteSocketId}`);
+      if (tile) tile.remove();
+      actualizarContador();
+    });
+
+    socket.on('room-full', () => {
+      alert('La sala ya tiene el máximo de participantes.');
+      lobby.style.display = 'flex';
+    });
+
     const btnMic = document.getElementById('btnMic');
     const btnCamara = document.getElementById('btnCamara');
     const btnPantalla = document.getElementById('btnPantalla');
@@ -329,63 +422,84 @@
       btnPantalla.disabled = true;
     }
 
-    function actualizarBotones() {
-      const lp = room.localParticipant;
-      btnMic.textContent = lp.isMicrophoneEnabled ? 'Silenciar' : 'Activar micrófono';
-      btnMic.classList.toggle('activo', !lp.isMicrophoneEnabled);
-      btnCamara.textContent = lp.isCameraEnabled ? 'Apagar cámara' : 'Encender cámara';
-      btnCamara.classList.toggle('activo', !lp.isCameraEnabled);
-      btnPantalla.textContent = lp.isScreenShareEnabled ? 'Dejar de compartir' : 'Compartir pantalla';
-      btnPantalla.classList.toggle('activo', lp.isScreenShareEnabled);
+    function enviarEstado() {
+      const mic = localStream.getAudioTracks()[0].enabled;
+      const cam = cameraTrack.enabled || !!screenTrack;
+      pintarEstado(tileLocal, mic, cam);
+      socket.emit('user-state', { mic, cam });
     }
 
-    btnMic.addEventListener('click', async () => {
-      const lp = room.localParticipant;
-      await lp.setMicrophoneEnabled(!lp.isMicrophoneEnabled);
-      actualizarBotones();
-      pintarParticipante(lp);
+    btnMic.addEventListener('click', () => {
+      const track = localStream.getAudioTracks()[0];
+      track.enabled = !track.enabled;
+      btnMic.textContent = track.enabled ? 'Silenciar' : 'Activar micrófono';
+      btnMic.classList.toggle('activo', !track.enabled);
+      enviarEstado();
     });
 
-    btnCamara.addEventListener('click', async () => {
-      const lp = room.localParticipant;
-      await lp.setCameraEnabled(!lp.isCameraEnabled);
-      actualizarBotones();
-      pintarParticipante(lp);
+    btnCamara.addEventListener('click', () => {
+      cameraTrack.enabled = !cameraTrack.enabled;
+      btnCamara.textContent = cameraTrack.enabled ? 'Apagar cámara' : 'Encender cámara';
+      btnCamara.classList.toggle('activo', !cameraTrack.enabled);
+      enviarEstado();
     });
 
-    btnPantalla.addEventListener('click', async () => {
-      const lp = room.localParticipant;
+    // Cambia la pista de video local y la de todas las conexiones activas
+    function reemplazarVideo(nueva) {
+      const actual = localStream.getVideoTracks()[0];
+      localStream.removeTrack(actual);
+      localStream.addTrack(nueva);
+      Object.values(peers).forEach(pc => {
+        const sender = pc.getSenders().find(s => s.track && s.track.kind === 'video');
+        if (sender) sender.replaceTrack(nueva);
+      });
+    }
+
+    async function iniciarPantalla() {
       try {
-        await lp.setScreenShareEnabled(!lp.isScreenShareEnabled);
+        const display = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        screenTrack = display.getVideoTracks()[0];
       } catch (err) {
         return;
       }
-      actualizarBotones();
+      reemplazarVideo(screenTrack);
+      screenTrack.onended = detenerPantalla;
+      localVideo.classList.add('pantalla');
+      btnCamara.disabled = true;
+      btnPantalla.textContent = 'Dejar de compartir';
+      btnPantalla.classList.add('activo');
+      enviarEstado();
+    }
+
+    function detenerPantalla() {
+      if (!screenTrack) return;
+      screenTrack.stop();
+      screenTrack = null;
+      reemplazarVideo(cameraTrack);
+      localVideo.classList.remove('pantalla');
+      btnCamara.disabled = false;
+      btnPantalla.textContent = 'Compartir pantalla';
+      btnPantalla.classList.remove('activo');
+      enviarEstado();
+    }
+
+    btnPantalla.addEventListener('click', () => {
+      if (screenTrack) {
+        detenerPantalla();
+      } else {
+        iniciarPantalla();
+      }
     });
 
-    // Chat de la sala, enviado como datos por LiveKit
+    // Chat de la sala
     const chatPanel = document.getElementById('chat');
     const mensajes = document.getElementById('mensajes');
     const chatInput = document.getElementById('chatInput');
 
-    function agregarMensaje(nombre, texto, propio) {
-      const p = document.createElement('p');
-      const autor = document.createElement('b');
-      autor.textContent = nombre + ': ';
-      p.appendChild(autor);
-      p.appendChild(document.createTextNode(texto));
-      mensajes.appendChild(p);
-      mensajes.scrollTop = mensajes.scrollHeight;
-      if (!propio && !chatPanel.classList.contains('abierto')) {
-        btnChat.classList.add('nuevo');
-      }
-    }
-
     function enviarChat() {
       const texto = chatInput.value.trim();
       if (!texto) return;
-      room.localParticipant.publishData(new TextEncoder().encode(texto), { reliable: true, topic: 'chat' });
-      agregarMensaje(room.localParticipant.name, texto, true);
+      socket.emit('chat', texto);
       chatInput.value = '';
     }
 
@@ -400,6 +514,19 @@
       if (chatPanel.classList.contains('abierto')) chatInput.focus();
     });
 
+    socket.on('chat', ({ id, name, text }) => {
+      const p = document.createElement('p');
+      const autor = document.createElement('b');
+      autor.textContent = name + ': ';
+      p.appendChild(autor);
+      p.appendChild(document.createTextNode(text));
+      mensajes.appendChild(p);
+      mensajes.scrollTop = mensajes.scrollHeight;
+      if (!chatPanel.classList.contains('abierto') && id !== socket.id) {
+        btnChat.classList.add('nuevo');
+      }
+    });
+
     document.getElementById('btnCopiar').addEventListener('click', () => {
       navigator.clipboard.writeText(window.location.href).then(() => {
         const boton = document.getElementById('btnCopiar');
@@ -408,11 +535,14 @@
       });
     });
 
-    function mostrarSalida() {
+    btnSalir.addEventListener('click', () => {
+      Object.values(peers).forEach(pc => pc.close());
+      Object.values(intervalos).forEach(clearInterval);
+      localStream.getTracks().forEach(track => track.stop());
+      if (screenTrack) screenTrack.stop();
+      socket.disconnect();
       document.body.innerHTML = '<h2>Saliste de la sala</h2><p><a href="" style="color:#8ab4f8">Volver a entrar</a></p>';
-    }
-
-    btnSalir.addEventListener('click', () => room.disconnect());
+    });
 
     init();
   </script>

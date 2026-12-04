@@ -5,7 +5,9 @@ const { AccessToken } = require('livekit-server-sdk');
 
 const app = express();
 
-const LIVEKIT_URL = process.env.LIVEKIT_URL || 'ws://localhost:7880';
+// Aquí defines la URL de tu túnel de LiveKit (puerto 7880):
+const LIVEKIT_URL = "wss://192.168.20.163/livekit";
+
 const API_KEY = process.env.LIVEKIT_API_KEY || 'devkey';
 const API_SECRET = process.env.LIVEKIT_API_SECRET || 'secret';
 
