@@ -2,8 +2,10 @@ const express = require('express');
 const { WebhookReceiver } = require('livekit-server-sdk');
 const almacen = require('../almacen');
 const {
+  registrarAuditoria,
   registrarSalaActiva,
   registrarParticipante,
+  registrarSalidaParticipante,
   archivarYBorrarSala,
   obtenerHistorial
 } = require('../lib/secureDb');
@@ -14,7 +16,7 @@ const receiver = new WebhookReceiver(
   process.env.LIVEKIT_API_SECRET
 );
 
-// Webhook de LiveKit (usa express.raw para validar la firma criptográfica)
+// Webhook de LiveKit
 router.post('/webhook', express.raw({ type: 'application/webhook+json' }), async (req, res) => {
   try {
     const bodyStr = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body);
@@ -23,12 +25,28 @@ router.post('/webhook', express.raw({ type: 'application/webhook+json' }), async
 
     if (codigo) {
       if (event.event === 'participant_joined' && event.participant) {
+        let esHost = false;
+        try {
+          const meta = JSON.parse(event.participant.metadata || '{}');
+          esHost = !!meta.host;
+        } catch {}
+
         await registrarParticipante(codigo, {
           identity: event.participant.identity,
-          name: event.participant.name
+          name: event.participant.name,
+          rol: esHost ? 'host' : 'invitado'
         });
+      } else if (event.event === 'participant_left' && event.participant) {
+        await registrarSalidaParticipante(codigo, event.participant.identity);
       } else if (event.event === 'room_finished') {
-        await archivarYBorrarSala(codigo, 'room_finished');
+        const archivada = await archivarYBorrarSala(codigo, 'room_finished');
+        if (archivada) {
+          await registrarAuditoria({
+            codigoSala: codigo,
+            tipoEvento: 'SALA_FINALIZADA_WEBHOOK',
+            detalle: { motivo: 'room_finished' }
+          });
+        }
         if (typeof almacen.eliminar === 'function') almacen.eliminar(codigo);
       }
     }
@@ -48,7 +66,14 @@ router.post('/:codigo/historial', express.json(), async (req, res) => {
 
     const historial = await obtenerHistorial(req.params.codigo, hostKey);
     if (historial === null) return res.status(404).json({ error: 'No hay historial para esta sala' });
-    if (historial === false) return res.status(403).json({ error: 'No eres el anfitrión de esta sala' });
+    if (historial === false) {
+      await registrarAuditoria({
+        codigoSala: req.params.codigo,
+        tipoEvento: 'HISTORIAL_AUTH_FALLIDA',
+        ipOrigen: req.ip
+      });
+      return res.status(403).json({ error: 'No eres el anfitrión de esta sala' });
+    }
 
     res.json({ historial });
   } catch (err) {

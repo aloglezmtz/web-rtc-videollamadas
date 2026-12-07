@@ -11,6 +11,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { AccessToken, RoomServiceClient, TrackType } = require('livekit-server-sdk');
 const almacen = require('./almacen');
+const { registrarAuditoria } = require('./lib/secureDb');
 
 const { LIVEKIT_URL, LIVEKIT_API_KEY: API_KEY, LIVEKIT_API_SECRET: API_SECRET } = process.env;
 const faltantes = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'].filter((k) => !process.env[k]);
@@ -30,7 +31,6 @@ const FORMATO_SALA = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
 const salas = new RoomServiceClient(URL_API, API_KEY, API_SECRET);
 
-// Montar rutas de TiDB/Webhook ANTES de express.json() global
 const { router: roomsRouter, registrarSalaActiva } = require('./routes/rooms');
 app.use('/api/rooms', roomsRouter);
 
@@ -82,7 +82,6 @@ async function asegurarSala(name) {
   }
 }
 
-// Crear nueva reunión y registrarla cifrada en TiDB Cloud
 app.post('/api/rooms', async (req, res) => {
   const { nombre = '', password = '', idAgencia } = req.body || {};
   const codigo = codigoSala();
@@ -131,6 +130,13 @@ app.post('/api/rooms', async (req, res) => {
     creada: Date.now()
   });
 
+  await registrarAuditoria({
+    codigoSala: codigo,
+    tipoEvento: 'SALA_CREADA',
+    detalle: { nombreSala: String(nombre).trim().slice(0, 60), protegida: !!password },
+    ipOrigen: req.ip
+  });
+
   res.json({ room: codigo, hostKey });
 });
 
@@ -155,6 +161,12 @@ app.post('/token', async (req, res) => {
     }
     if (!claveValida(password, sala.passwordHash)) {
       registrarFallo(clave);
+      await registrarAuditoria({
+        codigoSala: room,
+        tipoEvento: 'PASSWORD_SALA_FALLIDA',
+        detalle: { nombreIntentado: String(name).slice(0, 30) },
+        ipOrigen: req.ip
+      });
       return res.status(401).json({ error: 'Contraseña incorrecta' });
     }
   }
@@ -187,6 +199,12 @@ function exigirAnfitrion(req, res, next) {
   const sala = FORMATO_SALA.test(req.params.codigo) && almacen.obtener(req.params.codigo);
   const hostKey = req.body && req.body.hostKey;
   if (!sala || !hostKey || !claveValida(hostKey, sala.hostHash)) {
+    registrarAuditoria({
+      codigoSala: req.params.codigo,
+      tipoEvento: 'ACCESO_HOST_DENEGADO',
+      detalle: { ruta: req.path },
+      ipOrigen: req.ip
+    });
     return res.status(403).json({ error: 'No eres el anfitrión de esta sala' });
   }
   next();
@@ -204,6 +222,12 @@ app.post('/api/rooms/:codigo/silenciar', exigirAnfitrion, async (req, res) => {
         }
       }
     }
+    await registrarAuditoria({
+      codigoSala: req.params.codigo,
+      tipoEvento: 'PARTICIPANTE_SILENCIADO',
+      detalle: { identity: identity || 'todos', excepto: excepto || null },
+      ipOrigen: req.ip
+    });
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -213,7 +237,14 @@ app.post('/api/rooms/:codigo/silenciar', exigirAnfitrion, async (req, res) => {
 
 app.post('/api/rooms/:codigo/expulsar', exigirAnfitrion, async (req, res) => {
   try {
-    await salas.removeParticipant(req.params.codigo, String(req.body.identity || ''));
+    const identidadExpulsada = String(req.body.identity || '');
+    await salas.removeParticipant(req.params.codigo, identidadExpulsada);
+    await registrarAuditoria({
+      codigoSala: req.params.codigo,
+      tipoEvento: 'PARTICIPANTE_EXPULSADO',
+      detalle: { identidadExpulsada },
+      ipOrigen: req.ip
+    });
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
@@ -225,6 +256,11 @@ app.post('/api/rooms/:codigo/finalizar', exigirAnfitrion, async (req, res) => {
   try {
     await salas.deleteRoom(req.params.codigo);
     if (typeof almacen.eliminar === 'function') almacen.eliminar(req.params.codigo);
+    await registrarAuditoria({
+      codigoSala: req.params.codigo,
+      tipoEvento: 'SALA_FINALIZADA_MANUAL',
+      ipOrigen: req.ip
+    });
     res.json({ ok: true });
   } catch (err) {
     console.error(err);
