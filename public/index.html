@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Videollamadas</title>
+  <style>
+    :root {
+      --bg: #0f1115;
+      --panel: #171a21;
+      --panel-2: #1f232d;
+      --borde: rgba(255, 255, 255, 0.08);
+      --texto: #e8eaf0;
+      --suave: #9aa3b2;
+      --acento: #6c8cff;
+      --peligro: #e5484d;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; align-items: center; justify-content: center; font-family: 'Segoe UI', system-ui, sans-serif; color-scheme: dark; color: var(--texto); background: radial-gradient(circle at 30% 20%, #1b2340, var(--bg) 60%); }
+    #inicio { width: min(92vw, 460px); display: flex; flex-direction: column; gap: 16px; padding: 28px; border: 1px solid var(--borde); border-radius: 20px; background: var(--panel); box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5); }
+    h1 { margin: 0; font-size: 26px; font-weight: 600; }
+    p { margin: 0; color: var(--suave); }
+    button { padding: 12px 18px; border: 1px solid var(--borde); border-radius: 999px; background: var(--panel-2); color: var(--texto); font-size: 14px; cursor: pointer; transition: background 0.15s; }
+    button:hover { background: #2a2f3b; }
+    button:disabled { opacity: 0.5; cursor: default; }
+    #btnNueva { background: var(--acento); border-color: transparent; font-weight: 600; }
+    #btnNueva:hover { background: #7f9cff; }
+    .union { display: flex; gap: 8px; }
+    input { flex: 1; min-width: 0; padding: 12px 14px; border: 1px solid var(--borde); border-radius: 10px; background: var(--panel-2); color: var(--texto); font-size: 14px; outline: none; }
+    input:focus { border-color: var(--acento); }
+    #error { min-height: 18px; font-size: 13px; color: var(--peligro); }
+  </style>
+</head>
+<body>
+  <div id="inicio">
+    <h1>Videollamadas</h1>
+    <p>Crea una reunión o únete con un código.</p>
+    <input id="inputNombre" type="text" placeholder="Nombre de la reunión (opcional)" maxlength="60">
+    <input id="inputPassword" type="password" placeholder="Contraseña (opcional)">
+    <button id="btnNueva">Nueva reunión</button>
+    <div class="union">
+      <input id="inputCodigo" type="text" placeholder="Código o enlace (abc-defg-hij)">
+      <button id="btnUnirse">Unirse</button>
+    </div>
+    <p id="error"></p>
+  </div>
+
+  <script>
+    const FORMATO = /[a-z]{3}-[a-z]{4}-[a-z]{3}/;
+    const btnNueva = document.getElementById('btnNueva');
+    const inputCodigo = document.getElementById('inputCodigo');
+    const error = document.getElementById('error');
+
+    btnNueva.addEventListener('click', async () => {
+      btnNueva.disabled = true;
+      error.textContent = '';
+      try {
+        const resp = await fetch('/api/rooms', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nombre: document.getElementById('inputNombre').value,
+            password: document.getElementById('inputPassword').value
+          })
+        });
+        const datos = await resp.json();
+        if (!resp.ok) throw new Error(datos.error);
+        try {
+          localStorage.setItem('hostkey:' + datos.room, datos.hostKey);
+        } catch (err) {}
+        window.location.href = '/' + datos.room;
+      } catch (err) {
+        error.textContent = err.message;
+        btnNueva.disabled = false;
+      }
+    });
+
+    function unirse() {
+      const coincidencia = inputCodigo.value.toLowerCase().match(FORMATO);
+      if (!coincidencia) {
+        error.textContent = 'El código debe tener el formato abc-defg-hij';
+        return;
+      }
+      window.location.href = '/' + coincidencia[0];
+    }
+
+    document.getElementById('btnUnirse').addEventListener('click', unirse);
+    inputCodigo.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') unirse();
+    });
+  </script>
+</body>
+</html>

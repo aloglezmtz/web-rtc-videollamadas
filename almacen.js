@@ -1,0 +1,30 @@
+const fs = require('fs');
+const path = require('path');
+
+const DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const ARCHIVO = path.join(DIR, 'salas.json');
+
+let salas = {};
+try {
+  salas = JSON.parse(fs.readFileSync(ARCHIVO, 'utf8'));
+} catch (err) {
+  salas = {};
+}
+
+function guardar() {
+  fs.mkdirSync(DIR, { recursive: true });
+  const temporal = ARCHIVO + '.tmp';
+  fs.writeFileSync(temporal, JSON.stringify(salas, null, 2));
+  fs.renameSync(temporal, ARCHIVO);
+}
+
+function obtener(codigo) {
+  return salas[codigo] || null;
+}
+
+function crear(codigo, datos) {
+  salas[codigo] = datos;
+  guardar();
+}
+
+module.exports = { obtener, crear };
