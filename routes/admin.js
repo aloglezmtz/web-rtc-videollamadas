@@ -73,12 +73,12 @@ router.post('/logout', ah(async (req, res) => {
 router.get('/agencias', ah(async (req, res) => res.json({ filas: await db.listarAgencias() })));
 
 router.post('/agencias', ah(async (req, res) => {
-  const { idAgencia, nombre, password } = req.body || {};
+  const { idAgencia, nombre, password, limiteMinutos } = req.body || {};
   if (!/^[A-Za-z0-9._-]{2,64}$/.test(idAgencia || '') || typeof nombre !== 'string' || !nombre.trim()) {
     return res.status(400).json({ error: 'idAgencia (2 a 64 caracteres: letras, números, . _ -) y nombre son obligatorios' });
   }
   if (!passwordValida(password)) return res.status(400).json({ error: 'La contraseña debe tener entre 6 y 100 caracteres' });
-  if (!await db.registrarAgencia({ idAgencia, nombre, password })) return res.status(409).json({ error: 'Esa agencia ya está registrada' });
+  if (!await db.registrarAgencia({ idAgencia, nombre, password, limiteMinutos })) return res.status(409).json({ error: 'Esa agencia ya está registrada' });
   await db.auditar('agencia_creada', req.actor, { idAgencia }, req.ip);
   res.status(201).json({ ok: true });
 }));
@@ -100,8 +100,34 @@ router.post('/agencias/:id/password', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
+router.put('/agencias/:id', ah(async (req, res) => {
+  if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
+  const { idAgencia, nombre, limiteMinutos, password } = req.body || {};
+  const r = await db.editarAgencia(req.params.id, { idAgencia, nombre, limiteMinutos, password });
+  if (r.error) return res.status(r.status || 400).json({ error: r.error });
+  await db.auditar('agencia_editada', req.actor, { id: req.params.id, idAgencia: r.idAgencia, cambioPassword: !!password }, req.ip);
+  res.json({ ok: true });
+}));
+
+router.delete('/agencias/:id', ah(async (req, res) => {
+  if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
+  const r = await db.eliminarAgencia(req.params.id);
+  if (r.error) return res.status(r.status || 400).json({ error: r.error });
+  await db.auditar('agencia_eliminada', req.actor, { id: req.params.id, idAgencia: r.idAgencia, nombre: r.nombre }, req.ip);
+  res.json({ ok: true });
+}));
+
 /* ---------- lecturas ---------- */
 router.get('/salas-activas', ah(async (req, res) => res.json({ filas: await db.salasActivas() })));
+
+router.delete('/salas-activas/:codigo', ah(async (req, res) => {
+  const codigo = String(req.params.codigo || '').trim();
+  if (!/^[A-Za-z0-9_-]{3,64}$/.test(codigo)) return res.status(400).json({ error: 'Código inválido' });
+  if (!await db.cerrarSalaAdmin(codigo)) return res.status(404).json({ error: 'Sala no encontrada' });
+  await db.auditar('sala_cerrada_admin', req.actor, { codigo }, req.ip);
+  res.json({ ok: true });
+}));
+
 
 router.get('/historial', ah(async (req, res) => {
   const { limit, offset } = paginar(req.query);
@@ -127,6 +153,23 @@ router.post('/usuarios', ah(async (req, res) => {
   if (r.error) return res.status(r.status || 400).json({ error: r.error });
   await db.auditar('admin_creado', req.actor, { usuario }, req.ip);
   res.status(201).json({ ok: true });
+}));
+
+router.put('/usuarios/:id', ah(async (req, res) => {
+  if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
+  const { usuario, password } = req.body || {};
+  const r = await db.editarUsuario(req.params.id, { usuario, password });
+  if (r.error) return res.status(r.status || 400).json({ error: r.error });
+  await db.auditar('admin_editado', req.actor, { id: req.params.id, usuario: r.usuario, cambioPassword: !!password }, req.ip);
+  res.json({ ok: true });
+}));
+
+router.delete('/usuarios/:id', ah(async (req, res) => {
+  if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
+  const r = await db.eliminarUsuario(req.params.id, req.actor);
+  if (r.error) return res.status(r.status || 400).json({ error: r.error });
+  await db.auditar('admin_eliminado', req.actor, { id: req.params.id, usuario: r.usuario }, req.ip);
+  res.json({ ok: true });
 }));
 
 module.exports = { router };

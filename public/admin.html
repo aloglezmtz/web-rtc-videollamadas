@@ -71,27 +71,144 @@ function salir(avisar = true) {
   auth = null; sessionStorage.removeItem('auth'); clearInterval(timer); pintar();
 }
 
-const fmt = (v) => v == null ? '—'
-  : Array.isArray(v) ? (v.map((x) => x && typeof x === 'object' ? (x.name || x.nombre || x.identity || JSON.stringify(x)) : x).join(', ') || '—')
-  : typeof v === 'object' ? JSON.stringify(v)
-  : /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toLocaleString() : String(v);
+const TITULOS = {
+  id: 'ID',
+  idAgencia: 'ID Agencia',
+  nombre: 'Nombre',
+  usuario: 'Usuario',
+  activa: 'Estado',
+  activo: 'Estado',
+  minutos_usados: 'Min. usados',
+  limite_minutos_mes: 'Límite/mes',
+  minutos_restantes: 'Min. restantes',
+  creada_en: 'Creada',
+  creado_en: 'Creado',
+  ultimo_acceso: 'Último acceso',
+  codigo_sala: 'Sala',
+  duracion_segundos: 'Duración (s)',
+  fecha: 'Fecha y hora',
+  evento: 'Evento',
+  actor: 'Usuario / Actor',
+  detalle: 'Detalle',
+  ip: 'Dirección IP',
+
+};
+
+const fmt = (v, k = '') => {
+  if (v == null) return '—';
+  if (k === 'activa' || k === 'activo' || typeof v === 'boolean') {
+    const on = v === true || v === 1 || v === '1';
+    return h('span', {
+      style: `display:inline-block;padding:2px 10px;border-radius:999px;font-size:12px;font-weight:600;background:${on ? '#4cd39a22' : '#ff7b7b22'};color:${on ? 'var(--ok)' : 'var(--bad)'}`
+    }, on ? 'Activa' : 'Inactiva');
+  }
+  if (Array.isArray(v)) {
+    return v.map((x) => x && typeof x === 'object' ? (x.name || x.nombre || x.identity || JSON.stringify(x)) : x).join(', ') || '—';
+  }
+  if (typeof v === 'object') return JSON.stringify(v);
+  if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(String(v))) {
+    const iso = String(v).replace(' ', 'T');
+    const d = new Date(/[Z+-]\d*:?\d*$/.test(iso) ? iso : iso + 'Z');
+    const tz = { timeZone: 'America/Mexico_City' };
+    return h('span', { style: 'display:inline-block;line-height:1.35' },
+      d.toLocaleDateString('es-MX', tz),
+      h('br'),
+      h('span', { class: 'mut', style: 'font-size:12px' }, d.toLocaleTimeString('es-MX', tz))
+    );
+  }
+
+
+  return String(v);
+};
 
 const tabla = (rows, acciones) => rows.length
   ? h('div', { class: 'wrap' }, h('table', {},
-      h('thead', {}, h('tr', {}, ...Object.keys(rows[0]).map((k) => h('th', {}, k)), acciones && h('th'))),
-      h('tbody', {}, ...rows.map((r) => h('tr', {}, ...Object.values(r).map((v) => h('td', { title: fmt(v) }, fmt(v))), acciones && h('td', {}, acciones(r)))))))
+      h('thead', {}, h('tr', {}, ...Object.keys(rows[0]).map((k) => h('th', {}, TITULOS[k] || k)), acciones && h('th', {}, 'Acciones'))),
+      h('tbody', {}, ...rows.map((r) => h('tr', {}, ...Object.entries(r).map(([k, v]) => h('td', {}, fmt(v, k))), acciones && h('td', {}, acciones(r)))))))
   : h('p', { class: 'mut' }, 'No hay registros todavía.');
 
-function cambiarPassword(agencia) {
+
+function editarAgenciaModal(agencia, recargar) {
   const d = $('#dlg');
-  const inp = h('input', { type: 'password', placeholder: 'Nueva contraseña (mínimo 6 caracteres)', autocomplete: 'new-password', style: 'width:100%;margin:12px 0' });
+  const inpId = h('input', {
+    value: agencia.idAgencia || '',
+    placeholder: 'Id de la agencia (ej. AG-001)',
+    maxlength: 64,
+    autocomplete: 'off',
+    style: 'width:100%;margin-top:12px'
+  });
+  const inpNombre = h('input', {
+    value: agencia.nombre || '',
+    placeholder: 'Nombre de la agencia',
+    maxlength: 120,
+    autocomplete: 'off',
+    style: 'width:100%;margin-top:10px'
+  });
+  const inpLimite = h('input', {
+    type: 'number',
+    value: agencia.limite_minutos_mes ?? 1000,
+    placeholder: 'Minutos al mes (0 = sin límite)',
+    min: 0,
+    style: 'width:100%;margin-top:10px'
+  });
+  const inpPass = h('input', {
+    type: 'password',
+    placeholder: 'Nueva contraseña (dejar vacío para no cambiar)',
+    maxlength: 100,
+    autocomplete: 'one-time-code',
+    name: 'edit_ag_pass_' + Date.now(),
+    style: 'width:100%;margin:10px 0'
+  });
   const aviso = h('p', { class: 'err', role: 'alert' });
   d.replaceChildren(
-    h('h3', {}, 'Cambiar contraseña de ' + agencia.idAgencia),
-    inp, aviso,
+    h('h3', {}, 'Editar agencia #' + agencia.id),
+    inpId, inpNombre, inpLimite, inpPass, aviso,
     h('div', { class: 'acc' },
-      h('button', { class: 'main', onclick: () => api(`/agencias/${agencia.id}/password`, { method: 'POST', body: { password: inp.value } })
-        .then(() => d.close()).catch((e) => { aviso.textContent = e.message; }) }, 'Guardar contraseña'),
+      h('button', {
+        class: 'main',
+        onclick: () => api(`/agencias/${agencia.id}`, {
+          method: 'PUT',
+          body: {
+            idAgencia: inpId.value.trim(),
+            nombre: inpNombre.value.trim(),
+            limiteMinutos: inpLimite.value,
+            password: inpPass.value
+          }
+        }).then(() => { d.close(); recargar(); }).catch((e) => { aviso.textContent = e.message; })
+      }, 'Guardar cambios'),
+      h('button', { onclick: () => d.close() }, 'Cancelar')));
+  d.showModal();
+}
+
+function editarAdminModal(admin, recargar) {
+  const d = $('#dlg');
+  const inpUser = h('input', {
+    value: admin.usuario,
+    placeholder: 'Nombre de usuario',
+    maxlength: 64,
+    autocomplete: 'off',
+    style: 'width:100%;margin-top:12px'
+  });
+  const inpPass = h('input', {
+    type: 'password',
+    placeholder: 'Nueva contraseña (dejar vacío para no cambiar)',
+    maxlength: 100,
+    autocomplete: 'one-time-code',
+    name: 'edit_admin_pass_' + Date.now(),
+    style: 'width:100%;margin:10px 0'
+  });
+  const aviso = h('p', { class: 'err', role: 'alert' });
+  d.replaceChildren(
+    h('h3', {}, 'Editar administrador #' + admin.id),
+    inpUser, inpPass, aviso,
+    h('div', { class: 'acc' },
+      h('button', {
+        class: 'main',
+        onclick: () => api(`/usuarios/${admin.id}`, {
+          method: 'PUT',
+          body: { usuario: inpUser.value.trim(), password: inpPass.value }
+        }).then(() => { d.close(); recargar(); }).catch((e) => { aviso.textContent = e.message; })
+      }, 'Guardar cambios'),
       h('button', { onclick: () => d.close() }, 'Cancelar')));
   d.showModal();
 }
@@ -99,40 +216,106 @@ function cambiarPassword(agencia) {
 /* ---------- vistas ---------- */
 const vistas = {
   async agencias() {
-    const id = h('input', { placeholder: 'Id de la agencia (ej. AG-001)', maxlength: 64 });
-    const nombre = h('input', { placeholder: 'Nombre', maxlength: 120 });
-    const pass = h('input', { type: 'password', placeholder: 'Contraseña para la agencia', maxlength: 100, autocomplete: 'new-password' });
+    const id = h('input', {
+      placeholder: 'Id de la agencia (ej. AG-001)',
+      maxlength: 64,
+      autocomplete: 'off',
+      name: 'nueva_ag_id_' + Date.now()
+    });
+    const nombre = h('input', {
+      placeholder: 'Nombre',
+      maxlength: 120,
+      autocomplete: 'off',
+      name: 'nueva_ag_nombre_' + Date.now()
+    });
+    const pass = h('input', {
+      type: 'password',
+      placeholder: 'Escribe contraseña (mín. 6 caracteres)',
+      maxlength: 100,
+      autocomplete: 'one-time-code',
+      name: 'nueva_ag_pass_' + Date.now()
+    });
+    const limite = h('input', {
+      type: 'number',
+      placeholder: 'Minutos/mes (ej. 1000)',
+      min: 0,
+      value: '1000'
+    });
     const caja = h('div');
     const cargar = async () => {
       const d = await api('/agencias');
       caja.replaceChildren(tabla(d.filas, (r) => h('div', { class: 'acc' },
+        h('button', { onclick: () => editarAgenciaModal(r, cargar) }, 'Editar'),
         h('button', { onclick: () => api(`/agencias/${r.id}/estado`, { method: 'POST', body: { activa: !r.activa } }).then(cargar).catch(err) }, r.activa ? 'Desactivar' : 'Activar'),
-        h('button', { onclick: () => cambiarPassword(r) }, 'Cambiar contraseña'))));
+        h('button', {
+          style: 'border-color:var(--bad);color:var(--bad)',
+          onclick: () => {
+            if (confirm(`¿Eliminar la agencia "${r.nombre}" (${r.idAgencia})?`)) {
+              api(`/agencias/${r.id}`, { method: 'DELETE' }).then(cargar).catch(err);
+            }
+          }
+        }, 'Eliminar'))));
     };
     await cargar();
-    return h('div', {}, h('div', { class: 'bar' }, id, nombre, pass,
-      h('button', { class: 'main', onclick: () => api('/agencias', { method: 'POST', body: { idAgencia: id.value.trim(), nombre: nombre.value.trim(), password: pass.value } })
-        .then(() => { id.value = nombre.value = pass.value = ''; msg.textContent = ''; return cargar(); }).catch(err) }, 'Registrar agencia')), caja);
+    return h('div', {}, h('div', { class: 'bar' }, id, nombre, pass, limite,
+      h('button', { class: 'main', onclick: () => api('/agencias', { method: 'POST', body: { idAgencia: id.value.trim(), nombre: nombre.value.trim(), password: pass.value, limiteMinutos: limite.value } })
+        .then(() => { id.value = nombre.value = pass.value = ''; limite.value = '1000'; msg.textContent = ''; return cargar(); }).catch(err) }, 'Registrar agencia')), caja);
   },
   async salas() {
     const d = await api('/salas-activas');
     timer = setInterval(() => { if (tab === 'salas') render(); }, 10000);
-    return h('div', {}, h('p', { class: 'mut' }, 'Se actualiza cada 10 segundos.'), tabla(d.filas));
+    return h('div', {}, h('p', { class: 'mut' }, 'Se actualiza cada 10 segundos.'),
+      tabla(d.filas, (r) => h('div', { class: 'acc' },
+        h('button', {
+          style: 'border-color:var(--bad);color:var(--bad)',
+          onclick: () => {
+            if (confirm(`¿Cerrar y terminar la sala "${r.codigo_sala}"?`)) {
+              api(`/salas-activas/${r.codigo_sala}`, { method: 'DELETE' }).then(render).catch(err);
+            }
+          }
+        }, 'Terminar'))));
   },
+
   historial: () => lista('/historial', 'Filtrar por código de sala', 'codigo'),
   participantes: () => lista('/participantes', 'Filtrar por código de sala', 'codigo'),
   auditoria: () => lista('/auditoria', 'Filtrar por evento (ej. admin_login)', 'evento'),
   async admins() {
-    const u = h('input', { placeholder: 'Usuario', maxlength: 64, autocomplete: 'off' });
-    const p = h('input', { type: 'password', placeholder: 'Contraseña (mínimo 10 caracteres)', autocomplete: 'new-password' });
+    const u = h('input', {
+      placeholder: 'Usuario',
+      maxlength: 64,
+      autocomplete: 'off',
+      name: 'nuevo_admin_user_' + Date.now()
+    });
+    const p = h('input', {
+      type: 'password',
+      placeholder: 'Escribe la contraseña (mínimo 10 caracteres)',
+      maxlength: 100,
+      autocomplete: 'one-time-code',
+      name: 'nuevo_admin_pass_' + Date.now()
+    });
     const caja = h('div');
-    const cargar = async () => caja.replaceChildren(tabla((await api('/usuarios')).filas));
+    const cargar = async () => {
+      const d = await api('/usuarios');
+      caja.replaceChildren(tabla(d.filas, (r) => h('div', { class: 'acc' },
+        h('button', { onclick: () => editarAdminModal(r, cargar) }, 'Editar'),
+        String(r.id) === '1'
+          ? h('span', { class: 'mut', style: 'font-size:12px;align-self:center;padding:0 6px' }, 'Principal')
+          : h('button', {
+              style: 'border-color:var(--bad);color:var(--bad)',
+              onclick: () => {
+                if (confirm(`¿Eliminar al administrador "${r.usuario}"?`)) {
+                  api(`/usuarios/${r.id}`, { method: 'DELETE' }).then(cargar).catch(err);
+                }
+              }
+            }, 'Eliminar'))));
+    };
     await cargar();
     return h('div', {}, h('div', { class: 'bar' }, u, p,
       h('button', { class: 'main', onclick: () => api('/usuarios', { method: 'POST', body: { usuario: u.value.trim(), password: p.value } })
-        .then(() => { u.value = p.value = ''; return cargar(); }).catch(err) }, 'Crear administrador')), caja);
+        .then(() => { u.value = p.value = ''; msg.textContent = ''; return cargar(); }).catch(err) }, 'Crear administrador')), caja);
   },
 };
+
 
 function lista(ruta, ph, param) {
   const inp = h('input', { placeholder: ph });

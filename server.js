@@ -1,3 +1,6 @@
+process.env.TZ = 'America/Mexico_City';
+
+
 const path = require('path');
 const envPath = path.join(__dirname, '.env');
 try {

@@ -22,5 +22,11 @@
     "passwordHash": "b3c33d75a42bc3e07167e9be62c0e876:8ad04aee3092a500fa35ee60f4ffb40abdc9a284f3b2e029ba4f166132488421",
     "hostHash": "0aa659b50d8fd594497e9ffd1abd4daa:df3b8cb036274ecbcf86d1eee9138a66639055351fb00957ef855e80cdb6e1a6",
     "creada": 1796753553351
+  },
+  "xyb-dpgu-izk": {
+    "nombre": "pc",
+    "passwordHash": "79d5bd3354f4f18470d9b2cd65e033fe:5a99d36829f2567d9ec46205cce3553f6a5726f762870ac84c637f5631c7384f",
+    "hostHash": "7df176e08bc248bf38eec0bb4e84864a:0603ab8487b6e42f582b3f4bba74776c9cd01cf7e26968455a77806b0971e6d9",
+    "creada": 1796764811762
   }
 }
