@@ -149,7 +149,8 @@
 
   <script src="/livekit-client.js"></script>
   <script>
-    const { Room, RoomEvent, Track } = LivekitClient;
+    const { Room, RoomEvent, Track, VideoPresets } = LivekitClient;
+
 
     const videosGrid = document.getElementById('videos');
 
@@ -207,11 +208,15 @@
     function pedirMedios(camId, micId) {
       const audio = { echoCancellation: true, noiseSuppression: true };
       if (micId) audio.deviceId = { exact: micId };
-      return navigator.mediaDevices.getUserMedia({
-        video: camId ? { deviceId: { exact: camId } } : true,
-        audio
-      });
+      const video = {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 }
+      };
+      if (camId) video.deviceId = { exact: camId };
+      return navigator.mediaDevices.getUserMedia({ video, audio });
     }
+
 
     async function init() {
       try {
@@ -419,9 +424,28 @@
         room = new Room({
           adaptiveStream: true,
           dynacast: true,
-          videoCaptureDefaults: { deviceId: selCamara.value },
-          audioCaptureDefaults: { deviceId: selMic.value, echoCancellation: true, noiseSuppression: true }
+          videoCaptureDefaults: {
+            deviceId: selCamara.value,
+            resolution: VideoPresets.h720.resolution,
+          },
+          publishDefaults: {
+            videoEncoding: {
+              maxBitrate: 1_700_000,
+              maxFramerate: 30,
+            },
+            simulcast: true,
+            screenShareEncoding: {
+              maxBitrate: 3_000_000,
+              maxFramerate: 30,
+            },
+          },
+          audioCaptureDefaults: {
+            deviceId: selMic.value,
+            echoCancellation: true,
+            noiseSuppression: true,
+          },
         });
+
         registrarEventos();
 
         await room.connect(url, token);

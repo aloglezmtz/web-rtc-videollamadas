@@ -26,6 +26,7 @@
     #btnNueva { background: var(--acento); border-color: transparent; font-weight: 600; }
     #btnNueva:hover { background: #7f9cff; }
     .union { display: flex; gap: 8px; }
+    .agencia { display: flex; gap: 8px; }
     input { flex: 1; min-width: 0; padding: 12px 14px; border: 1px solid var(--borde); border-radius: 10px; background: var(--panel-2); color: var(--texto); font-size: 14px; outline: none; }
     input:focus { border-color: var(--acento); }
     #error { min-height: 18px; font-size: 13px; color: var(--peligro); }
@@ -37,6 +38,10 @@
     <p>Crea una reunión o únete con un código.</p>
     <input id="inputNombre" type="text" placeholder="Nombre de la reunión (opcional)" maxlength="60">
     <input id="inputPassword" type="password" placeholder="Contraseña (opcional)">
+    <div class="agencia">
+      <input id="inputAgencia" type="text" placeholder="Id de agencia" maxlength="64" autocomplete="off">
+      <input id="inputClaveAgencia" type="password" placeholder="Contraseña de agencia" autocomplete="off">
+    </div>
     <button id="btnNueva">Nueva reunión</button>
     <div class="union">
       <input id="inputCodigo" type="text" placeholder="Código o enlace (abc-defg-hij)">
@@ -49,9 +54,20 @@
     const FORMATO = /[a-z]{3}-[a-z]{4}-[a-z]{3}/;
     const btnNueva = document.getElementById('btnNueva');
     const inputCodigo = document.getElementById('inputCodigo');
+    const inputAgencia = document.getElementById('inputAgencia');
+    const inputClaveAgencia = document.getElementById('inputClaveAgencia');
     const error = document.getElementById('error');
 
+    // Recuerda solo el id de la agencia (la clave nunca se guarda en el navegador)
+    try { inputAgencia.value = localStorage.getItem('agencia:id') || ''; } catch (err) {}
+
     btnNueva.addEventListener('click', async () => {
+      const idAgencia = inputAgencia.value.trim();
+      const apiKeyAgencia = inputClaveAgencia.value;
+      if (idAgencia && !apiKeyAgencia) {
+        error.textContent = 'Escribe la contraseña de la agencia.';
+        return;
+      }
       btnNueva.disabled = true;
       error.textContent = '';
       try {
@@ -60,13 +76,20 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             nombre: document.getElementById('inputNombre').value,
-            password: document.getElementById('inputPassword').value
+            password: document.getElementById('inputPassword').value,
+            idAgencia: idAgencia || undefined,
+            apiKeyAgencia: idAgencia ? apiKeyAgencia : undefined
           })
         });
-        const datos = await resp.json();
-        if (!resp.ok) throw new Error(datos.error);
+        // Se lee como texto: si el servidor devuelve HTML (502, caída, ruta no encontrada) no revienta el parseo
+        const texto = await resp.text();
+        let datos = null;
+        try { datos = JSON.parse(texto); } catch (e) {}
+        if (!datos) throw new Error('El servidor respondió con un error inesperado (' + resp.status + '). Intenta de nuevo en un momento.');
+        if (!resp.ok) throw new Error(datos.error || 'Error ' + resp.status);
         try {
           localStorage.setItem('hostkey:' + datos.room, datos.hostKey);
+          if (idAgencia) localStorage.setItem('agencia:id', idAgencia);
         } catch (err) {}
         window.location.href = '/' + datos.room;
       } catch (err) {

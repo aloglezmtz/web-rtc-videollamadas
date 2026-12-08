@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Administración de videollamadas</title>
+<style>
+:root{--bg:#0f1220;--panel:#171a2b;--line:#2a2f47;--tx:#e8ebf7;--mut:#8f97b5;--ac:#6d8bff;--bad:#ff7b7b;--ok:#4cd39a;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font:14px/1.5 "Segoe UI",system-ui,sans-serif;color:var(--tx);background:radial-gradient(circle at 8% -10%,#1d2347,var(--bg) 55%)}
+button,input{font:inherit;color:inherit}
+input{background:#1f2337;border:1px solid var(--line);border-radius:10px;padding:9px 12px;min-width:0}
+input:focus,button:focus-visible{outline:2px solid var(--ac);outline-offset:1px}
+button{background:#232842;border:1px solid var(--line);border-radius:999px;padding:8px 16px;cursor:pointer}
+button:hover{border-color:var(--ac)}
+button.main{background:var(--ac);border-color:var(--ac);color:#0c1030;font-weight:600}
+.shell{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+.top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+.top h1{font-size:20px;margin:0 auto 0 0}
+nav{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:18px}
+nav button.on,.modos button.on{background:var(--ac);border-color:var(--ac);color:#0c1030;font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:20px}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.bar input{flex:1 1 160px}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top;white-space:nowrap}
+td{max-width:320px;overflow:hidden;text-overflow:ellipsis}
+th{color:var(--mut);font-weight:500}
+.mut{color:var(--mut)}
+.err{color:var(--bad);min-height:1.4em;margin:10px 0 0}
+.login{max-width:380px;margin:12vh auto 0}
+.login form{display:grid;gap:10px;margin-top:14px}
+.modos{display:flex;gap:6px}
+dialog{background:var(--panel);color:var(--tx);border:1px solid var(--ac);border-radius:18px;padding:22px;max-width:480px}
+dialog::backdrop{background:#000a}
+code{display:block;background:#1f2337;border-radius:10px;padding:10px;margin:12px 0;word-break:break-all;user-select:all}
+.acc{display:flex;gap:6px}
+</style>
+</head>
+<body>
+<div class="shell" id="app"></div>
+<dialog id="dlg"></dialog>
+<script>
+'use strict';
+const $ = (s) => document.querySelector(s);
+const h = (t, a = {}, ...k) => {
+  const e = document.createElement(t);
+  for (const [n, v] of Object.entries(a)) n.startsWith('on') ? e.addEventListener(n.slice(2), v) : e.setAttribute(n, v);
+  for (const c of k.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(c));
+  return e;
+};
+
+let auth = JSON.parse(sessionStorage.getItem('auth') || 'null');
+let tab = 'agencias', timer = null;
+const msg = h('p', { class: 'err', role: 'alert' });
+const err = (e) => { msg.textContent = e.message || String(e); };
+
+async function api(path, o = {}) {
+  const hd = { 'Content-Type': 'application/json' };
+  if (auth) hd[auth.modo === 'clave' ? 'X-Admin-Key' : 'Authorization'] = auth.modo === 'clave' ? auth.v : 'Bearer ' + auth.v;
+  const r = await fetch('/api/admin' + path, { ...o, headers: hd, body: o.body && JSON.stringify(o.body) });
+  const d = await r.json().catch(() => ({}));
+  if (r.status === 401 && auth && path !== '/login') { salir(false); throw new Error('Tu sesión terminó. Inicia sesión de nuevo.'); }
+  if (!r.ok) throw new Error(d.error || 'Error ' + r.status);
+  return d;
+}
+
+function salir(avisar = true) {
+  if (avisar && auth && auth.modo === 'sesion') api('/logout', { method: 'POST' }).catch(() => {});
+  auth = null; sessionStorage.removeItem('auth'); clearInterval(timer); pintar();
+}
+
+const fmt = (v) => v == null ? '—'
+  : Array.isArray(v) ? (v.map((x) => x && typeof x === 'object' ? (x.name || x.nombre || x.identity || JSON.stringify(x)) : x).join(', ') || '—')
+  : typeof v === 'object' ? JSON.stringify(v)
+  : /^\d{4}-\d\d-\d\dT/.test(v) ? new Date(v).toLocaleString() : String(v);
+
+const tabla = (rows, acciones) => rows.length
+  ? h('div', { class: 'wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, ...Object.keys(rows[0]).map((k) => h('th', {}, k)), acciones && h('th'))),
+      h('tbody', {}, ...rows.map((r) => h('tr', {}, ...Object.values(r).map((v) => h('td', { title: fmt(v) }, fmt(v))), acciones && h('td', {}, acciones(r)))))))
+  : h('p', { class: 'mut' }, 'No hay registros todavía.');
+
+function cambiarPassword(agencia) {
+  const d = $('#dlg');
+  const inp = h('input', { type: 'password', placeholder: 'Nueva contraseña (mínimo 6 caracteres)', autocomplete: 'new-password', style: 'width:100%;margin:12px 0' });
+  const aviso = h('p', { class: 'err', role: 'alert' });
+  d.replaceChildren(
+    h('h3', {}, 'Cambiar contraseña de ' + agencia.idAgencia),
+    inp, aviso,
+    h('div', { class: 'acc' },
+      h('button', { class: 'main', onclick: () => api(`/agencias/${agencia.id}/password`, { method: 'POST', body: { password: inp.value } })
+        .then(() => d.close()).catch((e) => { aviso.textContent = e.message; }) }, 'Guardar contraseña'),
+      h('button', { onclick: () => d.close() }, 'Cancelar')));
+  d.showModal();
+}
+
+/* ---------- vistas ---------- */
+const vistas = {
+  async agencias() {
+    const id = h('input', { placeholder: 'Id de la agencia (ej. AG-001)', maxlength: 64 });
+    const nombre = h('input', { placeholder: 'Nombre', maxlength: 120 });
+    const pass = h('input', { type: 'password', placeholder: 'Contraseña para la agencia', maxlength: 100, autocomplete: 'new-password' });
+    const caja = h('div');
+    const cargar = async () => {
+      const d = await api('/agencias');
+      caja.replaceChildren(tabla(d.filas, (r) => h('div', { class: 'acc' },
+        h('button', { onclick: () => api(`/agencias/${r.id}/estado`, { method: 'POST', body: { activa: !r.activa } }).then(cargar).catch(err) }, r.activa ? 'Desactivar' : 'Activar'),
+        h('button', { onclick: () => cambiarPassword(r) }, 'Cambiar contraseña'))));
+    };
+    await cargar();
+    return h('div', {}, h('div', { class: 'bar' }, id, nombre, pass,
+      h('button', { class: 'main', onclick: () => api('/agencias', { method: 'POST', body: { idAgencia: id.value.trim(), nombre: nombre.value.trim(), password: pass.value } })
+        .then(() => { id.value = nombre.value = pass.value = ''; msg.textContent = ''; return cargar(); }).catch(err) }, 'Registrar agencia')), caja);
+  },
+  async salas() {
+    const d = await api('/salas-activas');
+    timer = setInterval(() => { if (tab === 'salas') render(); }, 10000);
+    return h('div', {}, h('p', { class: 'mut' }, 'Se actualiza cada 10 segundos.'), tabla(d.filas));
+  },
+  historial: () => lista('/historial', 'Filtrar por código de sala', 'codigo'),
+  participantes: () => lista('/participantes', 'Filtrar por código de sala', 'codigo'),
+  auditoria: () => lista('/auditoria', 'Filtrar por evento (ej. admin_login)', 'evento'),
+  async admins() {
+    const u = h('input', { placeholder: 'Usuario', maxlength: 64, autocomplete: 'off' });
+    const p = h('input', { type: 'password', placeholder: 'Contraseña (mínimo 10 caracteres)', autocomplete: 'new-password' });
+    const caja = h('div');
+    const cargar = async () => caja.replaceChildren(tabla((await api('/usuarios')).filas));
+    await cargar();
+    return h('div', {}, h('div', { class: 'bar' }, u, p,
+      h('button', { class: 'main', onclick: () => api('/usuarios', { method: 'POST', body: { usuario: u.value.trim(), password: p.value } })
+        .then(() => { u.value = p.value = ''; return cargar(); }).catch(err) }, 'Crear administrador')), caja);
+  },
+};
+
+function lista(ruta, ph, param) {
+  const inp = h('input', { placeholder: ph });
+  const out = h('div');
+  let off = 0, filas = [];
+  const cargar = async (reset) => {
+    if (reset) { off = 0; filas = []; }
+    const q = new URLSearchParams({ limit: 50, offset: off });
+    if (inp.value.trim()) q.set(param, inp.value.trim());
+    const d = await api(ruta + '?' + q);
+    filas = filas.concat(d.filas); off += 50;
+    out.replaceChildren(tabla(filas), d.filas.length === 50 && h('button', { onclick: () => cargar().catch(err) }, 'Cargar más'));
+  };
+  cargar(true).catch(err);
+  return h('div', {}, h('div', { class: 'bar' }, inp, h('button', { class: 'main', onclick: () => cargar(true).catch(err) }, 'Buscar')), out);
+}
+
+const etiquetas = { agencias: 'Agencias', salas: 'Salas activas', historial: 'Historial', participantes: 'Participantes', auditoria: 'Auditoría', admins: 'Administradores' };
+
+async function render() {
+  clearInterval(timer);
+  msg.textContent = '';
+  const cuerpo = $('#cuerpo');
+  try { cuerpo.replaceChildren(await vistas[tab]()); } catch (e) { err(e); }
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
+}
+
+function pintar() {
+  const app = $('#app');
+  if (!auth) return app.replaceChildren(login());
+  app.replaceChildren(
+    h('div', { class: 'top' }, h('h1', {}, 'Administración de videollamadas'), h('button', { onclick: () => salir() }, 'Cerrar sesión')),
+    h('nav', {}, ...Object.entries(etiquetas).map(([k, v]) => h('button', { 'data-t': k, onclick: () => { tab = k; render(); } }, v))),
+    h('div', { class: 'card', id: 'cuerpo' }), msg);
+  render();
+}
+
+function login() {
+  let modo = 'sesion';
+  const u = h('input', { placeholder: 'Usuario', autocomplete: 'username' });
+  const p = h('input', { type: 'password', placeholder: 'Contraseña', autocomplete: 'current-password' });
+  const k = h('input', { type: 'password', placeholder: 'Clave de administrador', autocomplete: 'off' });
+  const campos = h('div', { style: 'display:grid;gap:10px' });
+  const bUsuario = h('button', { type: 'button' }, 'Usuario y contraseña');
+  const bClave = h('button', { type: 'button' }, 'Clave de administrador');
+  const poner = (m) => {
+    modo = m;
+    campos.replaceChildren(...(m === 'sesion' ? [u, p] : [k]));
+    bUsuario.classList.toggle('on', m === 'sesion'); bClave.classList.toggle('on', m === 'clave');
+  };
+  bUsuario.onclick = () => poner('sesion'); bClave.onclick = () => poner('clave');
+  poner('sesion');
+  const f = h('form', { onsubmit: async (e) => {
+    e.preventDefault(); msg.textContent = '';
+    try {
+      if (modo === 'sesion') auth = { modo, v: (await api('/login', { method: 'POST', body: { usuario: u.value.trim(), password: p.value } })).token };
+      else { auth = { modo, v: k.value }; await api('/me'); }
+      sessionStorage.setItem('auth', JSON.stringify(auth)); pintar();
+    } catch (x) { auth = null; err(x); }
+  } }, h('div', { class: 'modos' }, bUsuario, bClave), campos, h('button', { class: 'main', type: 'submit' }, 'Entrar'), msg);
+  return h('div', { class: 'card login' }, h('h1', { style: 'font-size:20px;margin:0' }, 'Administración de videollamadas'), f);
+}
+
+pintar();
+</script>
+</body>
+</html>

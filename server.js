@@ -10,6 +10,8 @@ try {
 const express = require('express');
 const crypto = require('crypto');
 const { AccessToken, RoomServiceClient, TrackType } = require('livekit-server-sdk');
+const { router: adminRouter } = require('./routes/admin');
+const { resolverAgencia } = require('./lib/adminDb');
 const almacen = require('./almacen');
 const { registrarAuditoria } = require('./lib/secureDb');
 
@@ -36,6 +38,9 @@ app.use('/api/rooms', roomsRouter);
 
 app.use(express.json());
 app.use(express.static('public'));
+
+app.use('/api/admin', adminRouter);
+app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public/admin.html')));
 
 app.get('/livekit-client.js', (req, res) => {
   res.sendFile(path.join(__dirname, 'node_modules/livekit-client/dist/livekit-client.umd.js'));
@@ -83,7 +88,16 @@ async function asegurarSala(name) {
 }
 
 app.post('/api/rooms', async (req, res) => {
-  const { nombre = '', password = '', idAgencia } = req.body || {};
+  const { nombre = '', password = '', idAgencia, apiKeyAgencia } = req.body || {};
+  let ag;
+  try {
+    ag = await resolverAgencia(idAgencia, apiKeyAgencia);
+  } catch (err) {
+    console.error('[rooms] validar agencia:', err);
+    return res.status(500).json({ error: 'No se pudo validar la agencia' });
+  }
+  if (!ag.ok) return res.status(ag.status).json({ error: ag.error });
+
   const codigo = codigoSala();
   const hostKey = crypto.randomBytes(24).toString('hex');
 
@@ -112,7 +126,7 @@ app.post('/api/rooms', async (req, res) => {
   try {
     const registrada = await registrarSalaActiva({
       codigo,
-      idAgencia: String(idAgencia || process.env.DEFAULT_ID_AGENCIA || 'agencia-default'),
+      idAgencia: ag.idAgencia,
       token,
       hostKey
     });
