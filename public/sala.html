@@ -378,7 +378,7 @@
             <button id="btnMic">🎤 Silenciar</button>
       <button id="btnCamara">📷 Apagar cámara</button>
       <button id="btnPantalla">🖥️ Compartir</button>
-      <button id="btnGrabarPantalla" hidden>⏺️ Grabar pantalla</button>
+      <button id="btnGrabar" hidden>⏺️ Grabar</button>
       <button id="btnMano">✋ Levantar mano</button>
       <button id="btnEmojis">😊 Reaccionar</button>
       <button id="btnPersonas">👥 Participantes</button>
@@ -517,7 +517,6 @@
       const pantallas = document.querySelectorAll('.tile-pantalla');
       const hayPantalla = pantallas.length > 0;
       videosGrid.classList.toggle('con-pantalla', hayPantalla);
-      btnGrabarPantalla.hidden = !hayPantalla;
       if (!hayPantalla && grabandoPantalla) detenerGrabacionPantalla();
     }
 
@@ -602,69 +601,126 @@
         quitarTile(participante.identity + '-pantalla');
       }
     }
-        // Grabación de la pantalla presentada
-    const btnGrabarPantalla = document.getElementById('btnGrabarPantalla');
+    // Grabación de presentación / reunión (solo anfitrión)
+    const btnGrabar = document.getElementById('btnGrabar');
     const badgeGrabando = document.getElementById('badgeGrabando');
     let recorder = null;
     let chunksGrabacion = [];
     let grabandoPantalla = false;
+    let streamCapturaManual = null;
+    let audioCtxGrabacion = null;
 
-    function obtenerStreamPantallaActiva() {
+    async function obtenerStreamParaGrabar() {
+      let videoTrack = null;
+      const fuentesAudio = [];
+
+      // 1. Obtener video: pantalla compartida activa o selector del navegador
       const tilePantalla = document.querySelector('.tile-pantalla video');
-      if (!tilePantalla) return null;
-      const stream = tilePantalla.srcObject || (tilePantalla.captureStream ? tilePantalla.captureStream() : null);
-      if (!stream) return null;
+      if (tilePantalla && tilePantalla.srcObject && tilePantalla.srcObject.getVideoTracks().length) {
+        videoTrack = tilePantalla.srcObject.getVideoTracks()[0];
+        if (tilePantalla.srcObject.getAudioTracks().length) {
+          fuentesAudio.push(tilePantalla.srcObject);
+        }
+      } else {
+        streamCapturaManual = await navigator.mediaDevices.getDisplayMedia({
+          video: { frameRate: 30 },
+          audio: true
+        });
+        videoTrack = streamCapturaManual.getVideoTracks()[0];
+        videoTrack.onended = () => {
+          if (grabandoPantalla) detenerGrabacionPantalla();
+        };
+        if (streamCapturaManual.getAudioTracks().length) {
+          fuentesAudio.push(streamCapturaManual);
+        }
+      }
 
-      const tracks = [...stream.getVideoTracks()];
+      // 2. Recolectar audio de todos los invitados remotos
       document.querySelectorAll('audio').forEach((a) => {
-        if (a.srcObject) a.srcObject.getAudioTracks().forEach((t) => tracks.push(t));
+        if (a.srcObject && a.srcObject.getAudioTracks().length) {
+          fuentesAudio.push(a.srcObject);
+        }
       });
-      return new MediaStream(tracks);
+
+      // 3. Recolectar tu propio micrófono (voz del anfitrión)
+      const micPub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+      if (micPub && micPub.track && micPub.track.mediaStreamTrack) {
+        fuentesAudio.push(new MediaStream([micPub.track.mediaStreamTrack]));
+      }
+
+      // 4. Mezclar todas las fuentes de audio con AudioContext
+      const tracksFinales = [videoTrack];
+      if (fuentesAudio.length > 0) {
+        audioCtxGrabacion = new (window.AudioContext || window.webkitAudioContext)();
+        const destino = audioCtxGrabacion.createMediaStreamDestination();
+        fuentesAudio.forEach((st) => {
+          try {
+            const src = audioCtxGrabacion.createMediaStreamSource(st);
+            src.connect(destino);
+          } catch {}
+        });
+        destino.stream.getAudioTracks().forEach((t) => tracksFinales.push(t));
+      }
+
+      return new MediaStream(tracksFinales);
     }
 
-    function iniciarGrabacionPantalla() {
-      const stream = obtenerStreamPantallaActiva();
-      if (!stream || !stream.getVideoTracks().length) {
-        return alert('No hay ninguna pantalla compartida activa para grabar.');
+    async function iniciarGrabacionPantalla() {
+      try {
+        const stream = await obtenerStreamParaGrabar();
+        if (!stream || !stream.getVideoTracks().length) return;
+
+        chunksGrabacion = [];
+        const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
+        recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+
+        recorder.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) chunksGrabacion.push(e.data);
+        };
+        recorder.onstop = () => {
+          if (streamCapturaManual) {
+            streamCapturaManual.getTracks().forEach((t) => t.stop());
+            streamCapturaManual = null;
+          }
+          if (audioCtxGrabacion) {
+            audioCtxGrabacion.close().catch(() => {});
+            audioCtxGrabacion = null;
+          }
+          const blob = new Blob(chunksGrabacion, { type: recorder.mimeType || 'video/webm' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `grabacion-${roomId}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.webm`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(url), 5000);
+          mostrarAviso('Grabación (video + audio) descargada');
+        };
+
+        recorder.start(1000);
+        grabandoPantalla = true;
+        btnGrabar.textContent = '⏹️ Detener grabación';
+        btnGrabar.classList.add('grabando');
+        badgeGrabando.classList.add('visible');
+        mostrarAviso('Grabando video y audio de la reunión...');
+      } catch (err) {
+        if (err.name !== 'NotAllowedError') alert('No se pudo iniciar la grabación: ' + err.message);
       }
-      chunksGrabacion = [];
-      const mime = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || '';
-      recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
-
-      recorder.ondataavailable = (e) => {
-        if (e.data && e.data.size > 0) chunksGrabacion.push(e.data);
-      };
-      recorder.onstop = () => {
-        const blob = new Blob(chunksGrabacion, { type: recorder.mimeType || 'video/webm' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `presentacion-${roomId}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.webm`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(url), 5000);
-        mostrarAviso('Grabación guardada en tus descargas');
-      };
-
-      recorder.start(1000);
-      grabandoPantalla = true;
-      btnGrabarPantalla.textContent = '⏹️ Detener grabación';
-      btnGrabarPantalla.classList.add('grabando');
-      badgeGrabando.classList.add('visible');
-      mostrarAviso('Grabando presentación en pantalla...');
     }
 
     function detenerGrabacionPantalla() {
       if (recorder && recorder.state !== 'inactive') recorder.stop();
       grabandoPantalla = false;
-      btnGrabarPantalla.textContent = '⏺️ Grabar pantalla';
-      btnGrabarPantalla.classList.remove('grabando');
+      btnGrabar.textContent = '⏺️ Grabar';
+      btnGrabar.classList.remove('grabando');
       badgeGrabando.classList.remove('visible');
     }
 
-    btnGrabarPantalla.addEventListener('click', () => {
+    btnGrabar.addEventListener('click', () => {
       if (grabandoPantalla) detenerGrabacionPantalla();
       else iniciarGrabacionPantalla();
     });
+
+
 
     // Levantar la mano y Emojis flotantes
     const btnMano = document.getElementById('btnMano');
@@ -823,6 +879,7 @@
         iniciarReloj();
         if (esAnfitrion(room.localParticipant)) {
           document.getElementById('acciones').hidden = false;
+          btnGrabar.hidden = false;
         }
         pintarParticipante(room.localParticipant);
         room.remoteParticipants.forEach(participante => {
