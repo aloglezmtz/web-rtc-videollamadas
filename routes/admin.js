@@ -47,12 +47,13 @@ async function exigirAdmin(req, res, next) {
     if (clave) {
       if (process.env.ADMIN_API_KEY && db.igualSecreto(clave, process.env.ADMIN_API_KEY)) {
         req.actor = 'clave-maestra';
+        req.actorId = '1';
         return next();
       }
     } else {
       const m = /^Bearer (.+)$/.exec(req.get('authorization') || '');
-      const usuario = m && await db.sesion(m[1]);
-      if (usuario) { req.actor = usuario; req.token = m[1]; return next(); }
+      const u = m && await db.sesion(m[1]);
+      if (u) { req.actor = u.usuario; req.actorId = String(u.id); req.token = m[1]; return next(); }
     }
     fallo(req.ip);
     return res.status(401).json({ error: 'No autorizado' });
@@ -60,9 +61,11 @@ async function exigirAdmin(req, res, next) {
     return next(err);
   }
 }
+
 router.use(exigirAdmin);
 
-router.get('/me', (req, res) => res.json({ actor: req.actor }));
+router.get('/me', (req, res) => res.json({ actor: req.actor, esPrincipal: req.actorId === '1' }));
+
 
 router.post('/logout', ah(async (req, res) => {
   if (req.token) await db.cerrarSesion(req.token);
@@ -140,6 +143,7 @@ router.get('/participantes', ah(async (req, res) => {
 }));
 
 router.get('/auditoria', ah(async (req, res) => {
+  if (req.actorId !== '1') return res.status(403).json({ error: 'Solo el administrador principal puede ver la auditoría' });
   const { limit, offset } = paginar(req.query);
   res.json({ filas: await db.auditoria({ evento: req.query.evento }, limit, offset) });
 }));

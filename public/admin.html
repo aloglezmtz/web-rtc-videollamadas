@@ -343,15 +343,21 @@ async function render() {
   document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
 }
 
-function pintar() {
+async function pintar() {
   const app = $('#app');
   if (!auth) return app.replaceChildren(login());
+  let esPrincipal = false;
+  try { esPrincipal = !!(await api('/me')).esPrincipal; } catch { return; }
+
+  const tabsVisibles = Object.entries(etiquetas).filter(([k]) => k !== 'auditoria' || esPrincipal);
+  if (tab === 'auditoria' && !esPrincipal) tab = 'agencias';
+
   app.replaceChildren(
     h('div', { class: 'top' },
       h('h1', {}, 'Administración de videollamadas'),
       h('button', { onclick: () => { window.location.href = '/'; } }, 'Videollamadas'),
       h('button', { onclick: () => salir() }, 'Cerrar sesión')),
-    h('nav', {}, ...Object.entries(etiquetas).map(([k, v]) => h('button', { 'data-t': k, onclick: () => { tab = k; render(); } }, v))),
+    h('nav', {}, ...tabsVisibles.map(([k, v]) => h('button', { 'data-t': k, onclick: () => { tab = k; render(); } }, v))),
     h('div', { class: 'card', id: 'cuerpo' }), msg);
   render();
 }
