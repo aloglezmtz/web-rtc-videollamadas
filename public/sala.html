@@ -45,13 +45,42 @@
     #reloj { font-variant-numeric: tabular-nums; }
 
     #main { flex: 1; display: flex; min-height: 0; }
-    #videos { flex: 1; display: grid; grid-template-columns: 1fr; align-content: center; gap: 14px; padding: 14px; overflow-y: auto; }
+        #videos {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr;
+      place-content: center;
+      place-items: center;
+      gap: 12px;
+      padding: 12px;
+      min-height: 0;
+      overflow-y: auto;
+    }
     @media (min-width: 800px) {
-      #videos { grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
-      #videos[data-total="1"] { grid-template-columns: minmax(0, 960px); justify-content: center; }
-      #videos[data-total="2"], #videos[data-total="3"], #videos[data-total="4"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #videos { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+      #videos[data-total="1"] { grid-template-columns: minmax(0, 960px); }
+      #videos[data-total="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      #videos[data-total="3"], #videos[data-total="4"] { grid-template-columns: repeat(2, minmax(0, 560px)); }
       #videos[data-total="5"], #videos[data-total="6"], #videos[data-total="7"], #videos[data-total="8"], #videos[data-total="9"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
+
+    .tile {
+      position: relative;
+      width: 100%;
+      max-height: calc(100dvh - 150px);
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border: 2px solid var(--borde);
+      border-radius: 16px;
+      overflow: hidden;
+      transition: border-color 0.2s, box-shadow 0.2s;
+      animation: aparecer 0.25s ease;
+    }
+    #videos[data-total="3"] .tile,
+    #videos[data-total="4"] .tile {
+      max-height: calc((100dvh - 165px) / 2);
+    }
+
 
     .tile { position: relative; aspect-ratio: 16 / 9; background: #000; border: 2px solid var(--borde); border-radius: 16px; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; animation: aparecer 0.25s ease; }
     .tile.hablando { border-color: var(--ok); animation: aparecer 0.25s ease, pulso 1.4s ease-in-out infinite; }
