@@ -63,9 +63,9 @@ async function exigirAdmin(req, res, next) {
 }
 
 router.use(exigirAdmin);
+router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
 router.get('/me', (req, res) => res.json({ actor: req.actor, esPrincipal: req.actorId === '1' }));
-
 
 router.post('/logout', ah(async (req, res) => {
   if (req.token) await db.cerrarSesion(req.token);

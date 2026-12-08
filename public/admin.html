@@ -333,7 +333,6 @@ function lista(ruta, ph, param) {
   return h('div', {}, h('div', { class: 'bar' }, inp, h('button', { class: 'main', onclick: () => cargar(true).catch(err) }, 'Buscar')), out);
 }
 
-const etiquetas = { agencias: 'Agencias', salas: 'Salas activas', historial: 'Historial', participantes: 'Participantes', auditoria: 'Auditoría', admins: 'Administradores' };
 
 async function render() {
   clearInterval(timer);
@@ -348,6 +347,15 @@ async function pintar() {
   if (!auth) return app.replaceChildren(login());
   let esPrincipal = false;
   try { esPrincipal = !!(await api('/me')).esPrincipal; } catch { return; }
+
+const etiquetas = {
+  agencias: 'Agencias',
+  salas: 'Salas activas',
+  historial: 'Historial',
+  participantes: 'Participantes',
+  auditoria: 'Auditoría',
+  admins: 'Administradores',
+};
 
   const tabsVisibles = Object.entries(etiquetas).filter(([k]) => k !== 'auditoria' || esPrincipal);
   if (tab === 'auditoria' && !esPrincipal) tab = 'agencias';
