@@ -164,11 +164,15 @@ function pintar() {
   const app = $('#app');
   if (!auth) return app.replaceChildren(login());
   app.replaceChildren(
-    h('div', { class: 'top' }, h('h1', {}, 'Administración de videollamadas'), h('button', { onclick: () => salir() }, 'Cerrar sesión')),
+    h('div', { class: 'top' },
+      h('h1', {}, 'Administración de videollamadas'),
+      h('button', { onclick: () => { window.location.href = '/'; } }, 'Videollamadas'),
+      h('button', { onclick: () => salir() }, 'Cerrar sesión')),
     h('nav', {}, ...Object.entries(etiquetas).map(([k, v]) => h('button', { 'data-t': k, onclick: () => { tab = k; render(); } }, v))),
     h('div', { class: 'card', id: 'cuerpo' }), msg);
   render();
 }
+
 
 function login() {
   let modo = 'sesion';
