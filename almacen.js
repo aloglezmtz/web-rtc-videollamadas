@@ -44,6 +44,7 @@ function limpiarExpiradas(maxMs) {
   return quitadas;
 }
 
-module.exports = { obtener, crear, eliminar, limpiarExpiradas };
+module.exports = { obtener, crear, eliminar, 
+                  limpiarExpiradas };
 
 module.exports = { obtener, crear };
