@@ -148,6 +148,40 @@ router.get('/auditoria', ah(async (req, res) => {
   res.json({ filas: await db.auditoria({ evento: req.query.evento }, limit, offset) });
 }));
 
+/* ---------- exportación CSV ---------- */
+const FORMATO_SALA = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
+const enteroEn = (v, min, max) => {
+  if (v === undefined || v === '') return null;
+  const n = Number(v);
+  return typeof v === 'string' && Number.isInteger(n) && n >= min && n <= max ? n : NaN;
+};
+
+function enviarCSV(res, nombre, csv) {
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${nombre}"`);
+  res.send(csv);
+}
+
+router.get('/export/historial.csv', ah(async (req, res) => {
+  const anio = enteroEn(req.query.anio, 2000, 2100);
+  const mes = enteroEn(req.query.mes, 1, 12);
+  const codigo = typeof req.query.codigo === 'string' ? req.query.codigo.trim() : '';
+  if (Number.isNaN(anio) || Number.isNaN(mes)) return res.status(400).json({ error: 'Año o mes inválido' });
+  if (codigo && !FORMATO_SALA.test(codigo)) return res.status(400).json({ error: 'Código de sala inválido' });
+
+  const csv = await db.exportarHistorialCSV({ anio, mes, codigo });
+  const sufijo = codigo || (anio || mes ? `${anio || new Date().getFullYear()}${mes ? '-' + String(mes).padStart(2, '0') : ''}` : 'completo');
+  await db.auditar('export_historial_csv', req.actor, { anio, mes, codigo }, req.ip);
+  enviarCSV(res, `historial-${sufijo}.csv`, csv);
+}));
+
+router.get('/export/agencias.csv', ah(async (req, res) => {
+  const csv = await db.exportarAgenciasCSV();
+  await db.auditar('export_agencias_csv', req.actor, {}, req.ip);
+  enviarCSV(res, `agencias-${new Date().toISOString().slice(0, 10)}.csv`, csv);
+}));
+
+
 /* ---------- administradores ---------- */
 router.get('/usuarios', ah(async (req, res) => res.json({ filas: await db.listarUsuarios() })));
 

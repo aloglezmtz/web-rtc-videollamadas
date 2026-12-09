@@ -18,6 +18,7 @@ const { resolverAgencia } = require('./lib/adminDb');
 const almacen = require('./almacen');
 const { router: roomsRouter, registrarSalaActiva, webhookHandler } = require('./routes/rooms');
 const {
+  pool,
   registrarAuditoria,
   archivarYBorrarSala,
   expirarSalasViejas,
@@ -346,23 +347,42 @@ async function mantenimiento() {
     console.error('[mantenimiento]', err.message);
   }
 }
-setInterval(mantenimiento, 5 * 60 * 1000);
+
+const timerMant = setInterval(mantenimiento, 5 * 60 * 1000);
 mantenimiento();
 
-app.get('/api/health', async (req, res) => {
-  try {
-    // Verifica que el servidor responde
-    res.status(200).json({
-      status: 'ok',
-      uptime: Math.floor(process.uptime()),
-      timestamp: new Date().toISOString()
-    });
-  } catch (error) {
-    res.status(503).json({ status: 'error', error: error.message });
-  }
-});
-
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, '0.0.0.0', () => {
+const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor corriendo en http://localhost:${PORT}`);
 });
+server.keepAliveTimeout = 65 * 1000;
+server.headersTimeout = 66 * 1000;
+
+async function apagar(senal) {
+  if (cerrando) return;
+  cerrando = true;
+  console.log(`[shutdown] ${senal} recibido, cerrando ordenadamente...`);
+  clearInterval(timerMant);
+
+  const forzar = setTimeout(() => {
+    console.error('[shutdown] Tiempo excedido, forzando salida');
+    process.exit(1);
+  }, 10000);
+  forzar.unref();
+
+  try {
+    await new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeIdleConnections?.();
+    });
+    await pool.end();
+    console.log('[shutdown] Cierre limpio');
+    process.exit(0);
+  } catch (err) {
+    console.error('[shutdown] Error al cerrar:', err);
+    process.exit(1);
+  }
+}
+
+process.on('SIGTERM', () => apagar('SIGTERM'));
+process.on('SIGINT', () => apagar('SIGINT'));

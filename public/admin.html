@@ -71,6 +71,37 @@ function salir(avisar = true) {
   auth = null; sessionStorage.removeItem('auth'); clearInterval(timer); pintar();
 }
 
+async function descargarCSV(path, nombreArchivo, boton) {
+  const textoOrig = boton.textContent;
+  boton.disabled = true;
+  boton.textContent = 'Generando...';
+  try {
+    const hd = {};
+    if (auth) hd[auth.modo === 'clave' ? 'X-Admin-Key' : 'Authorization'] = auth.modo === 'clave' ? auth.v : 'Bearer ' + auth.v;
+    const r = await fetch('/api/admin' + path, { headers: hd });
+    if (r.status === 401 && auth) { salir(false); throw new Error('Tu sesión terminó. Inicia sesión de nuevo.'); }
+    if (!r.ok) {
+      const d = await r.json().catch(() => ({}));
+      throw new Error(d.error || 'Error ' + r.status);
+    }
+    const blob = await r.blob();
+    const href = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = href;
+    a.download = nombreArchivo;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(href), 5000);
+  } catch (e) {
+    err(e);
+  } finally {
+    boton.disabled = false;
+    boton.textContent = textoOrig;
+  }
+}
+
+
 const TITULOS = {
   id: 'ID',
   idAgencia: 'ID Agencia',
@@ -259,7 +290,10 @@ const vistas = {
     await cargar();
     return h('div', {}, h('div', { class: 'bar' }, id, nombre, pass, limite,
       h('button', { class: 'main', onclick: () => api('/agencias', { method: 'POST', body: { idAgencia: id.value.trim(), nombre: nombre.value.trim(), password: pass.value, limiteMinutos: limite.value } })
-        .then(() => { id.value = nombre.value = pass.value = ''; limite.value = '1000'; msg.textContent = ''; return cargar(); }).catch(err) }, 'Registrar agencia')), caja);
+        .then(() => { id.value = nombre.value = pass.value = ''; limite.value = '1000'; msg.textContent = ''; return cargar(); }).catch(err) }, 'Registrar agencia'),
+      h('button', { onclick: (e) => descargarCSV('/export/agencias.csv', `agencias-${new Date().toISOString().slice(0, 10)}.csv`, e.currentTarget) }, 'Exportar CSV')
+    ), caja);
+
   },
   async salas() {
     const d = await api('/salas-activas');
@@ -276,7 +310,38 @@ const vistas = {
         }, 'Terminar'))));
   },
 
-  historial: () => lista('/historial', 'Filtrar por código de sala', 'codigo'),
+    historial() {
+    const inpMes = h('input', { type: 'month', title: 'Filtrar CSV por mes (opcional)', style: 'flex:0 1 auto' });
+    const inpCod = h('input', { placeholder: 'Filtrar por código de sala' });
+    const out = h('div');
+    let off = 0, filas = [];
+    const cargar = async (reset) => {
+      if (reset) { off = 0; filas = []; }
+      const q = new URLSearchParams({ limit: 50, offset: off });
+      if (inpCod.value.trim()) q.set('codigo', inpCod.value.trim());
+      const d = await api('/historial?' + q);
+      filas = filas.concat(d.filas); off += 50;
+      out.replaceChildren(tabla(filas), d.filas.length === 50 && h('button', { onclick: () => cargar().catch(err) }, 'Cargar más'));
+    };
+    cargar(true).catch(err);
+    return h('div', {},
+      h('div', { class: 'bar' },
+        inpCod,
+        h('button', { class: 'main', onclick: () => cargar(true).catch(err) }, 'Buscar'),
+        inpMes,
+        h('button', { onclick: (e) => {
+          const mes = inpMes.value;
+          const codigo = inpCod.value.trim();
+          const q = new URLSearchParams();
+          if (mes) { const [a, m] = mes.split('-'); q.set('anio', a); q.set('mes', String(Number(m))); }
+          if (codigo) q.set('codigo', codigo);
+          const qs = q.toString();
+          descargarCSV('/export/historial.csv' + (qs ? '?' + qs : ''), `historial-${codigo || mes || 'completo'}.csv`, e.currentTarget);
+        } }, 'Exportar CSV')
+      ),
+      out
+    );
+  },
   participantes: () => lista('/participantes', 'Filtrar por código de sala', 'codigo'),
   auditoria: () => lista('/auditoria', 'Filtrar por evento (ej. admin_login)', 'evento'),
   async admins() {
