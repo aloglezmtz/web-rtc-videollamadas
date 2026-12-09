@@ -506,6 +506,48 @@
       .panel-interno { width: 100%; }
       #barraEmojis { bottom: 130px; max-width: 96vw; }
     }
+        #bannerReconexion {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 60;
+      display: none;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: var(--peligro);
+      color: #fff;
+      font-size: 14px;
+      font-weight: 500;
+      box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+    }
+    #bannerReconexion.visible { display: inline-flex; }
+    #bannerReconexion.ok { background: #1e8e3e; }
+
+    .senal {
+      display: inline-flex;
+      align-items: flex-end;
+      gap: 2px;
+      height: 12px;
+      margin-left: 6px;
+      vertical-align: middle;
+    }
+    .senal i {
+      width: 3px;
+      border-radius: 1px;
+      background: rgba(255, 255, 255, 0.25);
+      transition: background 0.2s;
+    }
+    .senal i:nth-child(1) { height: 4px; }
+    .senal i:nth-child(2) { height: 8px; }
+    .senal i:nth-child(3) { height: 12px; }
+    .senal.excellent i { background: var(--ok); }
+    .senal.good i:nth-child(1), .senal.good i:nth-child(2) { background: var(--ok); }
+    .senal.poor i:nth-child(1) { background: var(--aviso); }
+    .senal.lost i:nth-child(1) { background: var(--peligro); }
+
   </style>
 </head>
 <body>
@@ -541,6 +583,10 @@
   </div>
 
   <div id="toast"></div>
+  <div id="bannerReconexion" role="status" aria-live="polite">
+    <span id="textoReconexion">Conexión inestable. Reconectando...</span>
+  </div>
+
   <div id="capaEmojis"></div>
 
   <div id="main">
@@ -789,9 +835,9 @@
         tile.id = `tile-${clave}`;
         if (opciones.espejo) tile.classList.add('espejo');
         if (opciones.pantalla) tile.classList.add('tile-pantalla');
-        tile.innerHTML = '<video autoplay playsinline></video><div class="inicial"><span></span></div><div class="mano-badge" title="Mano levantada"><svg class="ic"><use href="#i-mano"/></svg></div><div class="nombre"></div><div class="estado"></div>';
+        tile.innerHTML = '<video autoplay playsinline></video><div class="inicial"><span></span></div><div class="mano-badge" title="Mano levantada"><svg class="ic"><use href="#i-mano"/></svg></div><div class="nombre"><span class="txt-nombre"></span><span class="senal excellent" title="Calidad de conexión"><i></i><i></i><i></i></span></div><div class="estado"></div>';
         tile.querySelector('video').muted = !!opciones.local;
-        tile.querySelector('.nombre').textContent = nombre;
+        tile.querySelector('.txt-nombre').textContent = nombre;
         tile.querySelector('.inicial span').textContent = iniciales(base);
         tile.style.setProperty('--hue', colorDe(base));
         if (opciones.pantalla) videosGrid.prepend(tile);
@@ -1109,6 +1155,30 @@
             } catch {}
           } else if (topic === 'emoji' && EMOJIS_VALIDOS.includes(texto)) {
             lanzarEmojiFlotante(texto, nombre);
+          }
+        })
+                .on(RoomEvent.Reconnecting, () => {
+          const banner = document.getElementById('bannerReconexion');
+          document.getElementById('textoReconexion').textContent = 'Conexión perdida. Intentando reconectar...';
+          banner.classList.remove('ok');
+          banner.classList.add('visible');
+        })
+        .on(RoomEvent.Reconnected, () => {
+          const banner = document.getElementById('bannerReconexion');
+          document.getElementById('textoReconexion').textContent = '¡Conexión restablecida!';
+          banner.classList.add('visible', 'ok');
+          setTimeout(() => banner.classList.remove('visible', 'ok'), 3000);
+        })
+        .on(RoomEvent.ConnectionQualityChanged, (calidad, participante) => {
+          const tile = document.getElementById(`tile-${participante.identity}`);
+          const senal = tile && tile.querySelector('.senal');
+          if (senal) {
+            senal.className = 'senal ' + calidad;
+            const etiquetas = { excellent: 'Señal excelente', good: 'Señal buena', poor: 'Señal débil', lost: 'Conexión perdida' };
+            senal.title = etiquetas[calidad] || 'Calidad de conexión';
+          }
+          if (esLocal(participante) && calidad === 'poor') {
+            mostrarAviso('Tu conexión a internet es inestable');
           }
         })
         .on(RoomEvent.Disconnected, mostrarSalida);
@@ -1466,6 +1536,15 @@
       if (grabandoPantalla) detenerGrabacionPantalla();
       room.disconnect();
     });
+
+    window.addEventListener('beforeunload', (e) => {
+      const enLlamada = room && room.state === 'connected';
+      if (enLlamada || grabandoPantalla) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    });
+
 
     cargarInfo().then(ok => { if (ok) init(); });
   </script>
