@@ -16,7 +16,16 @@ const { AccessToken, RoomServiceClient, TrackType } = require('livekit-server-sd
 const { router: adminRouter } = require('./routes/admin');
 const { resolverAgencia } = require('./lib/adminDb');
 const almacen = require('./almacen');
-const { registrarAuditoria } = require('./lib/secureDb');
+const { router: roomsRouter, registrarSalaActiva, webhookHandler } = require('./routes/rooms');
+const {
+  registrarAuditoria,
+  archivarYBorrarSala,
+  expirarSalasViejas,
+  validarHostKeySala,
+  registrarGrabacionLocal,
+  limpiarSesionesAdminExpiradas
+} = require('./lib/secureDb');
+
 
 const { LIVEKIT_URL, LIVEKIT_API_KEY: API_KEY, LIVEKIT_API_SECRET: API_SECRET } = process.env;
 const faltantes = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'].filter((k) => !process.env[k]);
@@ -36,10 +45,11 @@ const FORMATO_SALA = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
 const salas = new RoomServiceClient(URL_API, API_KEY, API_SECRET);
 
-const { router: roomsRouter, registrarSalaActiva } = require('./routes/rooms');
+app.post('/api/livekit/webhook', express.raw({ type: '*/*' }), webhookHandler);
 app.use('/api/rooms', roomsRouter);
 
 app.use(express.json());
+
 app.use(express.static('public'));
 
 app.use('/api/admin', adminRouter);
@@ -270,12 +280,15 @@ app.post('/api/rooms/:codigo/expulsar', exigirAnfitrion, async (req, res) => {
 });
 
 app.post('/api/rooms/:codigo/finalizar', exigirAnfitrion, async (req, res) => {
+  const codigo = req.params.codigo;
   try {
-    await salas.deleteRoom(req.params.codigo);
-    if (typeof almacen.eliminar === 'function') almacen.eliminar(req.params.codigo);
+    const archivada = await archivarYBorrarSala(codigo, 'finalizada_por_host');
+    await salas.deleteRoom(codigo).catch((e) => console.warn('[finalizar] deleteRoom:', e.message));
+    almacen.eliminar(codigo);
     await registrarAuditoria({
-      codigoSala: req.params.codigo,
+      codigoSala: codigo,
       tipoEvento: 'SALA_FINALIZADA_MANUAL',
+      detalle: { archivada },
       ipOrigen: req.ip
     });
     res.json({ ok: true });
@@ -284,6 +297,27 @@ app.post('/api/rooms/:codigo/finalizar', exigirAnfitrion, async (req, res) => {
     res.status(500).json({ error: 'No se pudo finalizar la reunión' });
   }
 });
+
+app.post('/api/rooms/:codigo/grabacion-local', async (req, res) => {
+  const codigo = req.params.codigo;
+  const { hostKey, archivo, duracionSegundos } = req.body || {};
+  try {
+    if (!FORMATO_SALA.test(codigo) || !(await validarHostKeySala(codigo, hostKey))) {
+      await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'ACCESO_HOST_DENEGADO', detalle: { ruta: 'grabacion-local' }, ipOrigen: req.ip });
+      return res.status(403).json({ error: 'No eres el anfitrión de esta sala' });
+    }
+    if (typeof archivo !== 'string' || !/^[\w.\-]{1,150}$/.test(archivo)) {
+      return res.status(400).json({ error: 'Nombre de archivo inválido' });
+    }
+    await registrarGrabacionLocal({ codigo, archivo, duracionSegundos });
+    await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'GRABACION_LOCAL_COMPLETADA', detalle: { archivo }, ipOrigen: req.ip });
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('[grabacion-local]', err);
+    res.status(500).json({ error: 'No se pudo registrar la grabación' });
+  }
+});
+
 
 app.get('/:codigo', (req, res, next) => {
   if (!FORMATO_SALA.test(req.params.codigo)) return next();
@@ -297,6 +331,23 @@ app.use((err, req, res, next) => {
   if (status >= 500) console.error(err);
   res.status(status).json({ error: status === 400 ? 'JSON inválido' : 'Error interno' });
 });
+
+async function mantenimiento() {
+  try {
+    const expiradas = await expirarSalasViejas(4);
+    for (const codigo of expiradas) {
+      await salas.deleteRoom(codigo).catch(() => {});
+      almacen.eliminar(codigo);
+      await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'SALA_EXPIRADA_4H' });
+    }
+    almacen.limpiarExpiradas(4 * 60 * 60 * 1000);
+    await limpiarSesionesAdminExpiradas();
+  } catch (err) {
+    console.error('[mantenimiento]', err.message);
+  }
+}
+setInterval(mantenimiento, 5 * 60 * 1000);
+mantenimiento();
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, '0.0.0.0', () => {

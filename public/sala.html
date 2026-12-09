@@ -857,6 +857,17 @@
     let grabandoPantalla = false;
     let streamCapturaManual = null;
     let audioCtxGrabacion = null;
+    let inicioGrabacion = null;
+
+    function registrarGrabacionLocal(archivo, duracionSegundos) {
+      fetch(`/api/rooms/${roomId}/grabacion-local`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        keepalive: true,
+        body: JSON.stringify({ hostKey: leerHostKey(), archivo, duracionSegundos })
+      }).catch(() => {});
+    }
+
 
     function cambiarIcono(boton, icono, texto) {
       boton.querySelector('use').setAttribute('href', '#' + icono);
@@ -935,15 +946,20 @@
           }
           const blob = new Blob(chunksGrabacion, { type: recorder.mimeType || 'video/webm' });
           const url = URL.createObjectURL(blob);
+          const nombreArchivo = `grabacion-${roomId}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.webm`;
           const a = document.createElement('a');
           a.href = url;
-          a.download = `grabacion-${roomId}-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.webm`;
+          a.download = nombreArchivo;
           a.click();
           setTimeout(() => URL.revokeObjectURL(url), 5000);
+          const dur = inicioGrabacion ? Math.round((Date.now() - inicioGrabacion) / 1000) : 0;
+          inicioGrabacion = null;
+          registrarGrabacionLocal(nombreArchivo, dur);
           mostrarAviso('Grabación descargada');
         };
 
         recorder.start(1000);
+        inicioGrabacion = Date.now();
         grabandoPantalla = true;
         cambiarIcono(btnGrabar, 'i-stop', 'Detener grabación');
         btnGrabar.classList.add('grabando');
