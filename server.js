@@ -349,6 +349,20 @@ async function mantenimiento() {
 setInterval(mantenimiento, 5 * 60 * 1000);
 mantenimiento();
 
+app.get('/api/health', async (req, res) => {
+  try {
+    // Verifica que el servidor responde; si quieres validar TiDB, descomenta la línea de abajo
+    // await db.query('SELECT 1');
+    res.status(200).json({
+      status: 'ok',
+      uptime: Math.floor(process.uptime()),
+      timestamp: new Date().toISOString()
+    });
+  } catch (error) {
+    res.status(503).json({ status: 'error', error: error.message });
+  }
+});
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor corriendo en http://localhost:${PORT}`);
