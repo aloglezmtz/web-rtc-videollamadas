@@ -351,8 +351,7 @@ mantenimiento();
 
 app.get('/api/health', async (req, res) => {
   try {
-    // Verifica que el servidor responde; si quieres validar TiDB, descomenta la línea de abajo
-    // await db.query('SELECT 1');
+    // Verifica que el servidor responde
     res.status(200).json({
       status: 'ok',
       uptime: Math.floor(process.uptime()),
