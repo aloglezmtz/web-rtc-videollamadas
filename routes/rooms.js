@@ -93,4 +93,4 @@ router.post('/:codigo/historial', express.json(), async (req, res) => {
   }
 });
 
-module.exports = { router, registrarSalaActiva };
+module.exports = { router, registrarSalaActiva, webhookHandler };
