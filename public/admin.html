@@ -291,7 +291,8 @@ const vistas = {
     return h('div', {}, h('div', { class: 'bar' }, id, nombre, pass, limite,
       h('button', { class: 'main', onclick: () => api('/agencias', { method: 'POST', body: { idAgencia: id.value.trim(), nombre: nombre.value.trim(), password: pass.value, limiteMinutos: limite.value } })
         .then(() => { id.value = nombre.value = pass.value = ''; limite.value = '1000'; msg.textContent = ''; return cargar(); }).catch(err) }, 'Registrar agencia'),
-      h('button', { onclick: (e) => descargarCSV('/export/agencias.csv', `agencias-${new Date().toISOString().slice(0, 10)}.csv`, e.currentTarget) }, 'Exportar CSV')
+      h('button', { onclick: (e) => descargarCSV('/export/agencias.csv', `agencias-${new Date().toISOString().slice(0, 10)}.csv`, e.currentTarget) }, 'Exportar CSV'),
+      h('button', { onclick: (e) => descargarCSV('/export/consumo.csv', `consumo-mensual-${new Date().toISOString().slice(0, 10)}.csv`, e.currentTarget) }, 'Consumo mensual CSV')
     ), caja);
 
   },
