@@ -544,6 +544,19 @@
     .tile[data-q="lost"] .senal i:nth-child(1) { background: var(--peligro); animation: parpadeo 1s infinite; }
     .tile:not(.tile-pantalla) .nombre { max-width: calc(100% - 72px); }
 
+    #tarjetaEspera {
+      position: fixed; top: 16px; right: 16px; z-index: 48;
+      width: min(92vw, 340px); background: var(--panel);
+      border: 1px solid var(--acento); border-radius: 14px;
+      padding: 14px 16px; box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+      display: none; flex-direction: column; gap: 10px;
+    }
+    #tarjetaEspera.visible { display: flex; animation: aparecer 0.2s ease; }
+    .item-espera { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; }
+    .item-espera b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .item-espera .btns { display: flex; gap: 6px; flex-shrink: 0; }
+    .btn-admitir { padding: 6px 12px; border: 0; border-radius: 999px; background: var(--acento); color: #202124; font-weight: 500; font-size: 12px; }
+    .btn-rechazar { padding: 6px 10px; border: 1px solid #5f6368; border-radius: 999px; background: transparent; color: var(--texto); font-size: 12px; }
   </style>
 </head>
 <body>
@@ -579,6 +592,10 @@
   </div>
 
   <div id="toast"></div>
+  <div id="tarjetaEspera" role="region" aria-live="polite">
+    <div style="font-size:12px; color:var(--suave); font-weight:500;">Quieren unirse a la sala</div>
+    <div id="listaEspera"></div>
+  </div>
   <div id="bannerRed" role="status" aria-live="polite"><span class="spin"></span><span class="txt"></span></div>
 
   <div id="capaEmojis"></div>
@@ -1152,19 +1169,7 @@
             lanzarEmojiFlotante(texto, nombre);
           }
         })
-                .on(RoomEvent.Reconnecting, () => {
-          const banner = document.getElementById('bannerReconexion');
-          document.getElementById('textoReconexion').textContent = 'Conexión perdida. Intentando reconectar...';
-          banner.classList.remove('ok');
-          banner.classList.add('visible');
-        })
-        .on(RoomEvent.Reconnected, () => {
-          const banner = document.getElementById('bannerReconexion');
-          document.getElementById('textoReconexion').textContent = '¡Conexión restablecida!';
-          banner.classList.add('visible', 'ok');
-          setTimeout(() => banner.classList.remove('visible', 'ok'), 3000);
-        })
-                .on(RoomEvent.Reconnecting, () => {
+        .on(RoomEvent.Reconnecting, () => {
           const banner = document.getElementById('bannerRed');
           banner.querySelector('.txt').textContent = 'Conexión perdida. Intentando reconectar...';
           banner.classList.remove('ok');
@@ -1193,11 +1198,105 @@
         })
         .on(RoomEvent.Disconnected, mostrarSalida);
     }
+        function sonarTimbreEspera() {
+      try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const ahora = ctx.currentTime;
+        [587.33, 880].forEach((freq, i) => {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, ahora + i * 0.14);
+          gain.gain.setValueAtTime(0.15, ahora + i * 0.14);
+          gain.gain.exponentialRampToValueAtTime(0.001, ahora + i * 0.14 + 0.45);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(ahora + i * 0.14);
+          osc.stop(ahora + i * 0.14 + 0.46);
+        });
+      } catch {}
+    }
+
+    const idsNotificados = new Set();
+    let timerEsperaHost = null;
+
+    function iniciarMonitorEspera() {
+      const tarjeta = document.getElementById('tarjetaEspera');
+      const lista = document.getElementById('listaEspera');
+
+      async function revisar() {
+        try {
+          const r = await fetch(`/api/rooms/${roomId}/espera/pendientes`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ hostKey: leerHostKey() })
+          });
+          if (!r.ok) return;
+          const { pendientes } = await r.json();
+
+          if (!pendientes.length) {
+            tarjeta.classList.remove('visible');
+            return;
+          }
+
+          let hayNuevo = false;
+          lista.innerHTML = '';
+          pendientes.forEach((p) => {
+            if (!idsNotificados.has(p.solicitudId)) {
+              idsNotificados.add(p.solicitudId);
+              hayNuevo = true;
+            }
+            const row = document.createElement('div');
+            row.className = 'item-espera';
+            row.innerHTML = `<b></b><div class="btns"><button type="button" class="btn-rechazar">Rechazar</button><button type="button" class="btn-admitir">Admitir</button></div>`;
+            row.querySelector('b').textContent = p.nombre;
+            row.querySelector('.btn-admitir').onclick = () => resolverEspera(p.solicitudId, 'admitir');
+            row.querySelector('.btn-rechazar').onclick = () => resolverEspera(p.solicitudId, 'rechazar');
+            lista.appendChild(row);
+          });
+
+          tarjeta.classList.add('visible');
+          if (hayNuevo) sonarTimbreEspera();
+        } catch {}
+      }
+
+      revisar();
+      timerEsperaHost = setInterval(revisar, 2500);
+    }
+
+    async function resolverEspera(solicitudId, accion) {
+      await fetch(`/api/rooms/${roomId}/espera/resolver`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hostKey: leerHostKey(), solicitudId, accion })
+      });
+    }
+
+    function esperarAprobacion(solicitudId) {
+      return new Promise((resolve, reject) => {
+        const intervalo = setInterval(async () => {
+          try {
+            const r = await fetch(`/api/rooms/${roomId}/espera/${solicitudId}`);
+            const d = await r.json();
+            if (!r.ok) {
+              clearInterval(intervalo);
+              return reject(new Error(d.error || 'Error en sala de espera'));
+            }
+            if (d.estado === 'admitido') {
+              clearInterval(intervalo);
+              resolve({ token: d.token, url: d.url });
+            } else if (d.estado === 'rechazado') {
+              clearInterval(intervalo);
+              reject(new Error('El anfitrión rechazó tu solicitud de acceso'));
+            }
+          } catch {}
+        }, 2500);
+      });
+    }
 
     btnEntrar.addEventListener('click', async () => {
       const nombre = inputNombre.value.trim() || 'Invitado';
       btnEntrar.disabled = true;
-      previewStream.getTracks().forEach(track => track.stop());
 
       try {
         const resp = await fetch('/token', {
@@ -1205,8 +1304,15 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ room: roomId, name: nombre, password: inputPassword.value, hostKey: leerHostKey() })
         });
-        const datos = await resp.json();
+        let datos = await resp.json();
         if (!resp.ok) throw new Error(datos.error);
+
+        if (datos.enEspera) {
+          btnEntrar.textContent = 'Esperando a que el anfitrión te deje entrar...';
+          datos = await esperarAprobacion(datos.solicitudId);
+        }
+
+        previewStream.getTracks().forEach(track => track.stop());
         const { token, url } = datos;
 
         room = new Room({
@@ -1239,6 +1345,7 @@
         if (esAnfitrion(room.localParticipant)) {
           document.getElementById('acciones').hidden = false;
           btnGrabar.hidden = false;
+          iniciarMonitorEspera();
         }
         pintarParticipante(room.localParticipant);
         room.remoteParticipants.forEach(participante => {
@@ -1248,11 +1355,13 @@
           });
         });
       } catch (err) {
-        alert('No se pudo entrar a la sala: ' + err.message);
+        alert(err.message);
+        btnEntrar.textContent = 'Entrar a la sala';
         btnEntrar.disabled = false;
-        init();
+        if (!previewStream || !previewStream.active) init();
       }
     });
+
 
     // Controles
     const btnMic = document.getElementById('btnMic');
@@ -1538,6 +1647,7 @@
     function mostrarSalida(motivo) {
       if (grabandoPantalla) detenerGrabacionPantalla();
       clearInterval(relojId);
+      clearInterval(timerEsperaHost);
       const textos = { 4: 'El anfitrión te sacó de la sala', 5: 'La reunión terminó' };
       document.body.innerHTML = `<div class="salida"><h2>${textos[motivo] || 'Saliste de la sala'}</h2><p><a href="">Volver a entrar</a><a href="/">Ir al inicio</a></p></div>`;
     }
