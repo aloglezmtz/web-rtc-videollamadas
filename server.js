@@ -228,7 +228,8 @@ app.post('/token', async (req, res) => {
   }
 
   if (sala.salaEspera && !esHost) {
-    const enEspera = [...solicitudes.values()].filter((s) => s.room === room && s.estado === 'pendiente').length;
+    const ahora = Date.now();
+    const enEspera = [...solicitudes.values()].filter((s) => s.room === room && s.estado === 'pendiente' && ahora - s.actividad < ESPERA_ACTIVA).length;
     if (enEspera >= MAX_ESPERA_POR_SALA) {
       return res.status(429).json({ error: 'Hay demasiadas personas esperando, intenta más tarde' });
     }
@@ -294,18 +295,18 @@ function exigirAnfitrion(req, res, next) {
   next();
 }
 
-  app.post('/api/rooms/:codigo/espera/pendientes', exigirAnfitrion, (req, res) => {
-    const ahora = Date.now();
-    const pendientes = [];
-    for (const [solicitudId, s] of solicitudes) {
-      if (s.room === req.params.codigo && s.estado === 'pendiente' && ahora - s.actividad < ESPERA_ACTIVA) {
-        pendientes.push({ solicitudId, nombre: s.nombre, desde: s.creada });
-      }
+app.post('/api/rooms/:codigo/espera/pendientes', exigirAnfitrion, (req, res) => {
+  const ahora = Date.now();
+  const pendientes = [];
+  for (const [solicitudId, s] of solicitudes) {
+    if (s.room === req.params.codigo && s.estado === 'pendiente' && ahora - s.actividad < ESPERA_ACTIVA) {
+      pendientes.push({ solicitudId, nombre: s.nombre, desde: s.creada });
     }
-    res.json({ pendientes });
-  });
+  }
+  res.json({ pendientes });
+});
 
-  app.post('/api/rooms/:codigo/espera/resolver', exigirAnfitrion, async (req, res) => {
+app.post('/api/rooms/:codigo/espera/resolver', exigirAnfitrion, async (req, res) => {
   const { solicitudId, accion } = req.body || {};
   const solicitud = solicitudes.get(String(solicitudId));
   if (!solicitud || solicitud.room !== req.params.codigo || solicitud.estado !== 'pendiente') {
@@ -408,3 +409,75 @@ app.post('/api/rooms/:codigo/grabacion-local', async (req, res) => {
     res.status(500).json({ error: 'No se pudo registrar la grabación' });
   }
 });
+
+app.get('/:codigo', (req, res, next) => {
+  if (!FORMATO_SALA.test(req.params.codigo)) return next();
+  res.sendFile(path.join(__dirname, 'public/sala.html'));
+});
+
+app.use(['/api', '/token'], (req, res) => res.status(404).json({ error: 'Ruta no encontrada' }));
+
+app.use((err, req, res, next) => {
+  const status = err.status || err.statusCode || 500;
+  if (status >= 500) console.error(err);
+  res.status(status).json({ error: status === 400 ? 'JSON inválido' : 'Error interno' });
+});
+
+async function mantenimiento() {
+  try {
+    const expiradas = await expirarSalasViejas(4);
+    for (const codigo of expiradas) {
+      await salas.deleteRoom(codigo).catch(() => {});
+      almacen.eliminar(codigo);
+      for (const [id, s] of solicitudes) {
+        if (s.room === codigo) solicitudes.delete(id);
+      }
+      await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'SALA_EXPIRADA_4H' });
+    }
+    almacen.limpiarExpiradas(4 * 60 * 60 * 1000);
+    await limpiarSesionesAdminExpiradas();
+  } catch (err) {
+    console.error('[mantenimiento]', err.message);
+  }
+}
+
+const timerMant = setInterval(mantenimiento, 5 * 60 * 1000);
+mantenimiento();
+
+const PORT = process.env.PORT || 3000;
+const server = app.listen(PORT, '0.0.0.0', () => {
+  console.log(`Servidor corriendo en http://localhost:${PORT}`);
+});
+server.keepAliveTimeout = 65 * 1000;
+server.headersTimeout = 66 * 1000;
+
+let cerrando = false;
+async function apagar(senal) {
+  if (cerrando) return;
+  cerrando = true;
+  console.log(`[shutdown] ${senal} recibido, cerrando ordenadamente...`);
+  clearInterval(timerMant);
+  clearInterval(timerEspera);
+
+  const forzar = setTimeout(() => {
+    console.error('[shutdown] Tiempo excedido, forzando salida');
+    process.exit(1);
+  }, 10000);
+  forzar.unref();
+
+  try {
+    await new Promise((resolve) => {
+      server.close(() => resolve());
+      server.closeIdleConnections?.();
+    });
+    await pool.end();
+    console.log('[shutdown] Cierre limpio');
+    process.exit(0);
+  } catch (err) {
+    console.error('[shutdown] Error al cerrar:', err);
+    process.exit(1);
+  }
+}
+
+process.on('SIGTERM', () => apagar('SIGTERM'));
+process.on('SIGINT', () => apagar('SIGINT'));
