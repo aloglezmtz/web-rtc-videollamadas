@@ -827,6 +827,7 @@
         tile = document.createElement('div');
         tile.className = 'tile';
         tile.id = `tile-${clave}`;
+        tile.dataset.q = 'excellent'; 
         if (opciones.espejo) tile.classList.add('espejo');
         if (opciones.pantalla) tile.classList.add('tile-pantalla');
         tile.innerHTML = '<video autoplay playsinline></video><div class="inicial"><span></span></div><div class="mano-badge" title="Mano levantada"><svg class="ic"><use href="#i-mano"/></svg></div><div class="nombre"><span class="txt-nombre"></span><span class="senal excellent" title="Calidad de conexión"><i></i><i></i><i></i></span></div><div class="estado"></div>';
@@ -1163,13 +1164,28 @@
           banner.classList.add('visible', 'ok');
           setTimeout(() => banner.classList.remove('visible', 'ok'), 3000);
         })
+                .on(RoomEvent.Reconnecting, () => {
+          const banner = document.getElementById('bannerRed');
+          banner.querySelector('.txt').textContent = 'Conexión perdida. Intentando reconectar...';
+          banner.classList.remove('ok');
+          banner.classList.add('visible');
+        })
+        .on(RoomEvent.Reconnected, () => {
+          const banner = document.getElementById('bannerRed');
+          banner.querySelector('.txt').textContent = '¡Conexión restablecida!';
+          banner.classList.add('visible', 'ok');
+          setTimeout(() => banner.classList.remove('visible', 'ok'), 3000);
+        })
         .on(RoomEvent.ConnectionQualityChanged, (calidad, participante) => {
           const tile = document.getElementById(`tile-${participante.identity}`);
-          const senal = tile && tile.querySelector('.senal');
-          if (senal) {
-            senal.className = 'senal ' + calidad;
-            const etiquetas = { excellent: 'Señal excelente', good: 'Señal buena', poor: 'Señal débil', lost: 'Conexión perdida' };
-            senal.title = etiquetas[calidad] || 'Calidad de conexión';
+          if (tile) {
+            tile.dataset.q = calidad;
+            const senal = tile.querySelector('.senal');
+            if (senal) {
+              senal.className = 'senal ' + calidad;
+              const etiquetas = { excellent: 'Señal excelente', good: 'Señal buena', poor: 'Señal débil', lost: 'Conexión perdida' };
+              senal.title = etiquetas[calidad] || 'Calidad de conexión';
+            }
           }
           if (esLocal(participante) && calidad === 'poor') {
             mostrarAviso('Tu conexión a internet es inestable');

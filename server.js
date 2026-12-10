@@ -16,17 +16,7 @@ const { AccessToken, RoomServiceClient, TrackType } = require('livekit-server-sd
 const { router: adminRouter } = require('./routes/admin');
 const { resolverAgencia } = require('./lib/adminDb');
 const almacen = require('./almacen');
-const { router: roomsRouter, registrarSalaActiva, webhookHandler } = require('./routes/rooms');
-const {
-  pool,
-  registrarAuditoria,
-  archivarYBorrarSala,
-  expirarSalasViejas,
-  validarHostKeySala,
-  registrarGrabacionLocal,
-  limpiarSesionesAdminExpiradas
-} = require('./lib/secureDb');
-
+const { registrarAuditoria } = require('./lib/secureDb');
 
 const { LIVEKIT_URL, LIVEKIT_API_KEY: API_KEY, LIVEKIT_API_SECRET: API_SECRET } = process.env;
 const faltantes = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'].filter((k) => !process.env[k]);
@@ -46,11 +36,10 @@ const FORMATO_SALA = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
 const salas = new RoomServiceClient(URL_API, API_KEY, API_SECRET);
 
-app.post('/api/livekit/webhook', express.raw({ type: '*/*' }), webhookHandler);
+const { router: roomsRouter, registrarSalaActiva } = require('./routes/rooms');
 app.use('/api/rooms', roomsRouter);
 
 app.use(express.json());
-
 app.use(express.static('public'));
 
 app.use('/api/admin', adminRouter);
@@ -101,8 +90,37 @@ async function asegurarSala(name) {
   }
 }
 
+const ESPERA_TTL = 10 * 60 * 1000;
+const ESPERA_ACTIVA = 15 * 1000;
+const MAX_ESPERA_POR_SALA = 50;
+const solicitudes = new Map();
+
+setInterval(() => {
+  const ahora = Date.now();
+  for (const [id, s] of solicitudes) {
+    if (ahora - s.actividad > ESPERA_TTL) solicitudes.delete(id);
+  }
+}, 60 * 1000).unref();
+
+async function emitirToken(room, name, esHost) {
+  const token = new AccessToken(API_KEY, API_SECRET, {
+    identity: crypto.randomUUID(),
+    name: String(name).trim().slice(0, 30) || 'Invitado',
+    metadata: JSON.stringify({ host: esHost }),
+    ttl: '2h'
+  });
+  token.addGrant({
+    room,
+    roomJoin: true,
+    canPublish: true,
+    canSubscribe: true,
+    canPublishData: true
+  });
+  return token.toJwt();
+}
+
 app.post('/api/rooms', async (req, res) => {
-  const { nombre = '', password = '', idAgencia, apiKeyAgencia } = req.body || {};
+  const { nombre = '', password = '', idAgencia, apiKeyAgencia, salaEspera = false } = req.body || {};
   let ag;
   try {
     ag = await resolverAgencia(idAgencia, apiKeyAgencia);
@@ -155,13 +173,14 @@ app.post('/api/rooms', async (req, res) => {
     nombre: String(nombre).trim().slice(0, 60),
     passwordHash: password ? hashClave(password) : null,
     hostHash: hashClave(hostKey),
+    salaEspera: salaEspera === true,
     creada: Date.now()
   });
 
   await registrarAuditoria({
     codigoSala: codigo,
     tipoEvento: 'SALA_CREADA',
-    detalle: { nombreSala: String(nombre).trim().slice(0, 60), protegida: !!password },
+    detalle: { nombreSala: String(nombre).trim().slice(0, 60), protegida: !!password, salaEspera: salaEspera === true },
     ipOrigen: req.ip
   });
 
@@ -171,7 +190,7 @@ app.post('/api/rooms', async (req, res) => {
 app.get('/api/rooms/:codigo/info', (req, res) => {
   const sala = FORMATO_SALA.test(req.params.codigo) && almacen.obtener(req.params.codigo);
   if (!sala) return res.status(404).json({ error: 'Sala no encontrada' });
-  res.json({ nombre: sala.nombre, protegida: !!sala.passwordHash });
+  res.json({ nombre: sala.nombre, protegida: !!sala.passwordHash, salaEspera: !!sala.salaEspera });
 });
 
 app.post('/token', async (req, res) => {
@@ -199,6 +218,22 @@ app.post('/token', async (req, res) => {
     }
   }
 
+  if (sala.salaEspera && !esHost) {
+    const enEspera = [...solicitudes.values()].filter((s) => s.room === room && s.estado === 'pendiente').length;
+    if (enEspera >= MAX_ESPERA_POR_SALA) {
+      return res.status(429).json({ error: 'Hay demasiadas personas esperando, intenta más tarde' });
+    }
+    const solicitudId = crypto.randomUUID();
+    solicitudes.set(solicitudId, {
+      room,
+      nombre: String(name).trim().slice(0, 30) || 'Invitado',
+      estado: 'pendiente',
+      creada: Date.now(),
+      actividad: Date.now()
+    });
+    return res.json({ enEspera: true, solicitudId });
+  }
+
   try {
     await asegurarSala(room);
   } catch (err) {
@@ -206,21 +241,33 @@ app.post('/token', async (req, res) => {
     return res.status(500).json({ error: 'No se pudo preparar la sala' });
   }
 
-  const token = new AccessToken(API_KEY, API_SECRET, {
-    identity: crypto.randomUUID(),
-    name: String(name).trim().slice(0, 30) || 'Invitado',
-    metadata: JSON.stringify({ host: esHost }),
-    ttl: '2h'
-  });
-  token.addGrant({
-    room,
-    roomJoin: true,
-    canPublish: true,
-    canSubscribe: true,
-    canPublishData: true
-  });
+  res.json({ token: await emitirToken(room, name, esHost), url: URL_CLIENTE });
+});
 
-  res.json({ token: await token.toJwt(), url: URL_CLIENTE });
+app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
+  const solicitud = FORMATO_SALA.test(req.params.codigo) && solicitudes.get(req.params.solicitudId);
+  if (!solicitud || solicitud.room !== req.params.codigo) {
+    return res.status(404).json({ error: 'La solicitud expiró, vuelve a intentarlo' });
+  }
+  solicitud.actividad = Date.now();
+
+  if (solicitud.estado === 'rechazado') {
+    solicitudes.delete(req.params.solicitudId);
+    return res.json({ estado: 'rechazado' });
+  }
+  if (solicitud.estado !== 'admitido') {
+    return res.json({ estado: 'pendiente' });
+  }
+
+  try {
+    await asegurarSala(solicitud.room);
+    const token = await emitirToken(solicitud.room, solicitud.nombre, false);
+    solicitudes.delete(req.params.solicitudId);
+    res.json({ estado: 'admitido', token, url: URL_CLIENTE });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: 'No se pudo preparar la sala' });
+  }
 });
 
 function exigirAnfitrion(req, res, next) {
@@ -237,6 +284,37 @@ function exigirAnfitrion(req, res, next) {
   }
   next();
 }
+
+app.post('/api/rooms/:codigo/espera/pendientes', exigirAnfitrion, (req, res) => {
+  const ahora = Date.now();
+  const pendientes = [];
+  for (const [solicitudId, s] of solicitudes) {
+    if (s.room === req.params.codigo && s.estado === 'pendiente' && ahora - s.actividad < ESPERA_ACTIVA) {
+      pendientes.push({ solicitudId, nombre: s.nombre, desde: s.creada });
+    }
+  }
+  res.json({ pendientes });
+});
+
+app.post('/api/rooms/:codigo/espera/resolver', exigirAnfitrion, async (req, res) => {
+  const { solicitudId, accion } = req.body;
+  const solicitud = solicitudes.get(String(solicitudId));
+  if (!solicitud || solicitud.room !== req.params.codigo || solicitud.estado !== 'pendiente') {
+    return res.status(404).json({ error: 'La solicitud ya no está disponible' });
+  }
+  if (accion !== 'admitir' && accion !== 'rechazar') {
+    return res.status(400).json({ error: 'Acción inválida' });
+  }
+  solicitud.estado = accion === 'admitir' ? 'admitido' : 'rechazado';
+  solicitud.actividad = Date.now();
+  await registrarAuditoria({
+    codigoSala: req.params.codigo,
+    tipoEvento: accion === 'admitir' ? 'INVITADO_ADMITIDO' : 'INVITADO_RECHAZADO',
+    detalle: { nombreInvitado: solicitud.nombre },
+    ipOrigen: req.ip
+  });
+  res.json({ ok: true });
+});
 
 app.post('/api/rooms/:codigo/silenciar', exigirAnfitrion, async (req, res) => {
   const { identity, excepto } = req.body;
@@ -281,15 +359,15 @@ app.post('/api/rooms/:codigo/expulsar', exigirAnfitrion, async (req, res) => {
 });
 
 app.post('/api/rooms/:codigo/finalizar', exigirAnfitrion, async (req, res) => {
-  const codigo = req.params.codigo;
   try {
-    const archivada = await archivarYBorrarSala(codigo, 'finalizada_por_host');
-    await salas.deleteRoom(codigo).catch((e) => console.warn('[finalizar] deleteRoom:', e.message));
-    almacen.eliminar(codigo);
+    await salas.deleteRoom(req.params.codigo);
+    if (typeof almacen.eliminar === 'function') almacen.eliminar(req.params.codigo);
+    for (const [id, s] of solicitudes) {
+      if (s.room === req.params.codigo) solicitudes.delete(id);
+    }
     await registrarAuditoria({
-      codigoSala: codigo,
+      codigoSala: req.params.codigo,
       tipoEvento: 'SALA_FINALIZADA_MANUAL',
-      detalle: { archivada },
       ipOrigen: req.ip
     });
     res.json({ ok: true });
@@ -298,27 +376,6 @@ app.post('/api/rooms/:codigo/finalizar', exigirAnfitrion, async (req, res) => {
     res.status(500).json({ error: 'No se pudo finalizar la reunión' });
   }
 });
-
-app.post('/api/rooms/:codigo/grabacion-local', async (req, res) => {
-  const codigo = req.params.codigo;
-  const { hostKey, archivo, duracionSegundos } = req.body || {};
-  try {
-    if (!FORMATO_SALA.test(codigo) || !(await validarHostKeySala(codigo, hostKey))) {
-      await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'ACCESO_HOST_DENEGADO', detalle: { ruta: 'grabacion-local' }, ipOrigen: req.ip });
-      return res.status(403).json({ error: 'No eres el anfitrión de esta sala' });
-    }
-    if (typeof archivo !== 'string' || !/^[\w.\-]{1,150}$/.test(archivo)) {
-      return res.status(400).json({ error: 'Nombre de archivo inválido' });
-    }
-    await registrarGrabacionLocal({ codigo, archivo, duracionSegundos });
-    await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'GRABACION_LOCAL_COMPLETADA', detalle: { archivo }, ipOrigen: req.ip });
-    res.json({ ok: true });
-  } catch (err) {
-    console.error('[grabacion-local]', err);
-    res.status(500).json({ error: 'No se pudo registrar la grabación' });
-  }
-});
-
 
 app.get('/:codigo', (req, res, next) => {
   if (!FORMATO_SALA.test(req.params.codigo)) return next();
@@ -333,56 +390,7 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: status === 400 ? 'JSON inválido' : 'Error interno' });
 });
 
-async function mantenimiento() {
-  try {
-    const expiradas = await expirarSalasViejas(4);
-    for (const codigo of expiradas) {
-      await salas.deleteRoom(codigo).catch(() => {});
-      almacen.eliminar(codigo);
-      await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'SALA_EXPIRADA_4H' });
-    }
-    almacen.limpiarExpiradas(4 * 60 * 60 * 1000);
-    await limpiarSesionesAdminExpiradas();
-  } catch (err) {
-    console.error('[mantenimiento]', err.message);
-  }
-}
-
-const timerMant = setInterval(mantenimiento, 5 * 60 * 1000);
-mantenimiento();
-
 const PORT = process.env.PORT || 3000;
-const server = app.listen(PORT, '0.0.0.0', () => {
+app.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor corriendo en http://localhost:${PORT}`);
 });
-server.keepAliveTimeout = 65 * 1000;
-server.headersTimeout = 66 * 1000;
-
-async function apagar(senal) {
-  if (cerrando) return;
-  cerrando = true;
-  console.log(`[shutdown] ${senal} recibido, cerrando ordenadamente...`);
-  clearInterval(timerMant);
-
-  const forzar = setTimeout(() => {
-    console.error('[shutdown] Tiempo excedido, forzando salida');
-    process.exit(1);
-  }, 10000);
-  forzar.unref();
-
-  try {
-    await new Promise((resolve) => {
-      server.close(() => resolve());
-      server.closeIdleConnections?.();
-    });
-    await pool.end();
-    console.log('[shutdown] Cierre limpio');
-    process.exit(0);
-  } catch (err) {
-    console.error('[shutdown] Error al cerrar:', err);
-    process.exit(1);
-  }
-}
-
-process.on('SIGTERM', () => apagar('SIGTERM'));
-process.on('SIGINT', () => apagar('SIGINT'));
