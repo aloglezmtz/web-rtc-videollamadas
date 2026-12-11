@@ -162,7 +162,24 @@ function enviarCSV(res, nombre, csv) {
   res.send(csv);
 }
 
-router.get('/export/historial.csv', ah(async (req, res) => {
+router.get('/export/consumo.csv', ah(async (req, res) => {
+  if (req.actorId !== '1') {
+    return res.status(403).json({ error: 'Solo el administrador principal puede descargar este reporte' });
+  }
+  const anio = req.query.anio ? enteroEn(req.query.anio, 2000, 2100) : null;
+  if (req.query.anio && (anio === null || Number.isNaN(anio))) {
+    return res.status(400).json({ error: 'Año inválido' });
+  }
+
+  const csv = await db.exportarConsumoCSV({ anio });
+  await db.auditar('export_consumo_csv', req.actor, { anio }, req.ip);
+  enviarCSV(res, `consumo-mensual-${anio || 'completo'}.csv`, csv);
+}));
+
+router.post('/usuarios', ah(async (req, res) => {
+  if (req.actorId !== '1') {
+    return res.status(403).json({ error: 'Solo el administrador principal puede crear usuarios' });
+  }s
   const anio = enteroEn(req.query.anio, 2000, 2100);
   const mes = enteroEn(req.query.mes, 1, 12);
   const codigo = typeof req.query.codigo === 'string' ? req.query.codigo.trim() : '';
@@ -176,16 +193,21 @@ router.get('/export/historial.csv', ah(async (req, res) => {
 }));
 
 router.get('/export/agencias.csv', ah(async (req, res) => {
+  if (req.actorId !== '1') {
+    return res.status(403).json({ error: 'Solo el administrador principal puede descargar este reporte' });
+  }
   const csv = await db.exportarAgenciasCSV();
   await db.auditar('export_agencias_csv', req.actor, {}, req.ip);
   enviarCSV(res, `agencias-${new Date().toISOString().slice(0, 10)}.csv`, csv);
 }));
 
-
 /* ---------- administradores ---------- */
 router.get('/usuarios', ah(async (req, res) => res.json({ filas: await db.listarUsuarios() })));
 
 router.post('/usuarios', ah(async (req, res) => {
+  if (!req.admin || req.admin.rol !== 'principal') {
+    return res.status(403).json({ error: 'Solo el administrador principal puede crear usuarios' });
+  }
   const { usuario, password } = req.body || {};
   const r = await db.crearUsuario(usuario, password);
   if (r.error) return res.status(r.status || 400).json({ error: r.error });

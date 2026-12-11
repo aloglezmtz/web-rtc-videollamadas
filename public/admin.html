@@ -52,6 +52,7 @@ const h = (t, a = {}, ...k) => {
 };
 
 let auth = JSON.parse(sessionStorage.getItem('auth') || 'null');
+let tab = 'agencias', timer = null, esPrincipal = false;
 let tab = 'agencias', timer = null;
 const msg = h('p', { class: 'err', role: 'alert' });
 const err = (e) => { msg.textContent = e.message || String(e); };
@@ -244,6 +245,8 @@ function editarAdminModal(admin, recargar) {
   d.showModal();
 }
 
+let esPrincipal = false;
+
 /* ---------- vistas ---------- */
 const vistas = {
   async agencias() {
@@ -291,10 +294,9 @@ const vistas = {
     return h('div', {}, h('div', { class: 'bar' }, id, nombre, pass, limite,
       h('button', { class: 'main', onclick: () => api('/agencias', { method: 'POST', body: { idAgencia: id.value.trim(), nombre: nombre.value.trim(), password: pass.value, limiteMinutos: limite.value } })
         .then(() => { id.value = nombre.value = pass.value = ''; limite.value = '1000'; msg.textContent = ''; return cargar(); }).catch(err) }, 'Registrar agencia'),
-      h('button', { onclick: (e) => descargarCSV('/export/agencias.csv', `agencias-${new Date().toISOString().slice(0, 10)}.csv`, e.currentTarget) }, 'Exportar CSV'),
-      h('button', { onclick: (e) => descargarCSV('/export/consumo.csv', `consumo-mensual-${new Date().toISOString().slice(0, 10)}.csv`, e.currentTarget) }, 'Consumo mensual CSV')
+      esPrincipal && h('button', { onclick: (e) => descargarCSV('/export/agencias.csv', `agencias-${new Date().toISOString().slice(0, 10)}.csv`, e.currentTarget) }, 'Exportar CSV'),
+      esPrincipal && h('button', { onclick: (e) => descargarCSV('/export/consumo.csv', `consumo-mensual-${new Date().toISOString().slice(0, 10)}.csv`, e.currentTarget) }, 'Consumo mensual CSV')
     ), caja);
-
   },
   async salas() {
     const d = await api('/salas-activas');
@@ -310,8 +312,7 @@ const vistas = {
           }
         }, 'Terminar'))));
   },
-
-    historial() {
+  historial() {
     const inpMes = h('input', { type: 'month', title: 'Filtrar CSV por mes (opcional)', style: 'flex:0 1 auto' });
     const inpCod = h('input', { placeholder: 'Filtrar por código de sala' });
     const out = h('div');
@@ -329,8 +330,8 @@ const vistas = {
       h('div', { class: 'bar' },
         inpCod,
         h('button', { class: 'main', onclick: () => cargar(true).catch(err) }, 'Buscar'),
-        inpMes,
-        h('button', { onclick: (e) => {
+        esPrincipal && inpMes,
+        esPrincipal && h('button', { onclick: (e) => {
           const mes = inpMes.value;
           const codigo = inpCod.value.trim();
           const q = new URLSearchParams();
@@ -382,7 +383,6 @@ const vistas = {
   },
 };
 
-
 function lista(ruta, ph, param) {
   const inp = h('input', { placeholder: ph });
   const out = h('div');
@@ -399,7 +399,6 @@ function lista(ruta, ph, param) {
   return h('div', {}, h('div', { class: 'bar' }, inp, h('button', { class: 'main', onclick: () => cargar(true).catch(err) }, 'Buscar')), out);
 }
 
-
 async function render() {
   clearInterval(timer);
   msg.textContent = '';
@@ -411,17 +410,17 @@ async function render() {
 async function pintar() {
   const app = $('#app');
   if (!auth) return app.replaceChildren(login());
-  let esPrincipal = false;
+  esPrincipal = false;
   try { esPrincipal = !!(await api('/me')).esPrincipal; } catch { return; }
 
-const etiquetas = {
-  agencias: 'Agencias',
-  salas: 'Salas activas',
-  historial: 'Historial',
-  participantes: 'Participantes',
-  auditoria: 'Auditoría',
-  admins: 'Administradores',
-};
+  const etiquetas = {
+    agencias: 'Agencias',
+    salas: 'Salas activas',
+    historial: 'Historial',
+    participantes: 'Participantes',
+    auditoria: 'Auditoría',
+    admins: 'Administradores',
+  };
 
   const tabsVisibles = Object.entries(etiquetas).filter(([k]) => k !== 'auditoria' || esPrincipal);
   if (tab === 'auditoria' && !esPrincipal) tab = 'agencias';
@@ -435,7 +434,6 @@ const etiquetas = {
     h('div', { class: 'card', id: 'cuerpo' }), msg);
   render();
 }
-
 
 function login() {
   let modo = 'sesion';
