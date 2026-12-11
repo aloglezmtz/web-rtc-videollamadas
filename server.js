@@ -14,7 +14,7 @@ const crypto = require('crypto');
 const { AccessToken, RoomServiceClient, TrackType } = require('livekit-server-sdk');
 const { router: adminRouter } = require('./routes/admin');
 const { resolverAgencia } = require('./lib/adminDb');
-const almacen = require('./routes/almacen');
+const almacen = require('./almacen');
 const { router: roomsRouter, registrarSalaActiva, webhookHandler } = require('./routes/rooms');
 const {
   pool,
