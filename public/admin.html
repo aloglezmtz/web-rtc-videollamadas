@@ -53,7 +53,6 @@ const h = (t, a = {}, ...k) => {
 
 let auth = JSON.parse(sessionStorage.getItem('auth') || 'null');
 let tab = 'agencias', timer = null, esPrincipal = false;
-let tab = 'agencias', timer = null;
 const msg = h('p', { class: 'err', role: 'alert' });
 const err = (e) => { msg.textContent = e.message || String(e); };
 
@@ -244,8 +243,6 @@ function editarAdminModal(admin, recargar) {
       h('button', { onclick: () => d.close() }, 'Cancelar')));
   d.showModal();
 }
-
-let esPrincipal = false;
 
 /* ---------- vistas ---------- */
 const vistas = {
