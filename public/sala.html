@@ -743,6 +743,16 @@
     let pantallaActiva = false;
     let manoPropia = false;
     const transceiversPub = {};
+    const perfilesCam = [
+      { maxBitrate: 700_000, escala: 1 },
+      { maxBitrate: 450_000, escala: 1.5 },
+      { maxBitrate: 250_000, escala: 2 }
+    ];
+    let nivelCam = esTelefono() ? 1 : 0;
+    let monitorId = null;
+    let statsPrev = {};
+    let ciclosMalos = 0;
+    let ciclosBuenos = 0;
     const participantes = new Map(); // identity -> datos + streams + subs mids
 
     const lobby = document.getElementById('lobby');
@@ -773,6 +783,101 @@
       pc.addEventListener('icegatheringstatechange', () => console.log(`[${etiqueta}] iceGatheringState=${pc.iceGatheringState}`));
       pc.addEventListener('signalingstatechange', () => console.log(`[${etiqueta}] signalingState=${pc.signalingState}`));
       pc.addEventListener('icecandidateerror', (ev) => console.warn(`[${etiqueta}] icecandidateerror`, ev.errorCode, ev.errorText, ev.url));
+    }
+
+    async function aplicarPerfilCam() {
+      const sender = transceiversPub.camera?.sender;
+      if (!sender) return;
+      const perfil = perfilesCam[nivelCam];
+      try {
+        const params = sender.getParameters();
+        if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+        params.encodings[0].maxBitrate = perfil.maxBitrate;
+        params.encodings[0].scaleResolutionDownBy = perfil.escala;
+        params.encodings[0].maxFramerate = 24;
+        await sender.setParameters(params);
+        console.log('[calidad] cámara nivel', nivelCam, JSON.stringify(perfil));
+      } catch (err) {
+        console.warn('[calidad] no se pudo aplicar el perfil de cámara:', err.message);
+      }
+    }
+
+    async function muestrearStats() {
+      const pc = pcPub;
+      if (!pc || pc.connectionState === 'closed') {
+        clearInterval(monitorId);
+        monitorId = null;
+        return;
+      }
+      if (pc.connectionState !== 'connected') return;
+      let reporte;
+      try { reporte = await pc.getStats(); } catch { return; }
+      const ahora = performance.now();
+      const porId = {};
+      reporte.forEach((r) => { porId[r.id] = r; });
+
+      let par = null;
+      reporte.forEach((r) => {
+        if (r.type === 'transport' && r.selectedCandidatePairId) par = porId[r.selectedCandidatePairId];
+      });
+      if (!par) {
+        reporte.forEach((r) => {
+          if (r.type === 'candidate-pair' && r.state === 'succeeded' && r.nominated) par = r;
+        });
+      }
+      if (par) {
+        const loc = porId[par.localCandidateId];
+        const rem = porId[par.remoteCandidateId];
+        const via = loc?.relayProtocol ? `/${loc.relayProtocol}` : '';
+        console.log(`[stats] ruta local=${loc?.candidateType}/${loc?.protocol}${via} remoto=${rem?.candidateType} rtt=${Math.round((par.currentRoundTripTime || 0) * 1000)}ms disponible=${Math.round((par.availableOutgoingBitrate || 0) / 1000)}kbps`);
+      }
+
+      const midCam = transceiversPub.camera?.mid;
+      let perdidaCam = 0;
+      let limiteCam = 'none';
+      let hayCam = false;
+
+      reporte.forEach((r) => {
+        if (r.type === 'outbound-rtp' && r.kind === 'video') {
+          const prev = statsPrev[r.id];
+          const kbps = prev ? Math.round(((r.bytesSent - prev.bytes) * 8) / (ahora - prev.t)) : 0;
+          statsPrev[r.id] = { bytes: r.bytesSent, t: ahora };
+          const rr = [...reporte.values()].find((x) => x.type === 'remote-inbound-rtp' && x.localId === r.id);
+          const perdida = rr ? rr.fractionLost || 0 : 0;
+          console.log(`[stats] salida video mid=${r.mid} ${kbps}kbps ${Math.round(r.framesPerSecond || 0)}fps ${r.frameWidth}x${r.frameHeight} limite=${r.qualityLimitationReason} perdida=${(perdida * 100).toFixed(1)}% rtt=${rr ? Math.round((rr.roundTripTime || 0) * 1000) : '-'}ms jitter=${rr ? Math.round((rr.jitter || 0) * 1000) : '-'}ms codec=${porId[r.codecId]?.mimeType || '-'}`);
+          if (midCam !== undefined && r.mid === midCam) {
+            hayCam = true;
+            perdidaCam = perdida;
+            limiteCam = r.qualityLimitationReason || 'none';
+          }
+        } else if (r.type === 'inbound-rtp' && r.kind === 'video') {
+          const prev = statsPrev[r.id];
+          const kbps = prev ? Math.round(((r.bytesReceived - prev.bytes) * 8) / (ahora - prev.t)) : 0;
+          statsPrev[r.id] = { bytes: r.bytesReceived, t: ahora };
+          console.log(`[stats] entrada video mid=${r.mid} ${kbps}kbps ${Math.round(r.framesPerSecond || 0)}fps ${r.frameWidth}x${r.frameHeight} perdidos=${r.packetsLost} congelados=${r.freezeCount || 0} jitter=${Math.round((r.jitter || 0) * 1000)}ms`);
+        }
+      });
+
+      if (!hayCam) return;
+      const mala = limiteCam === 'bandwidth' || perdidaCam > 0.08;
+      const buena = limiteCam === 'none' && perdidaCam < 0.02;
+      ciclosMalos = mala ? ciclosMalos + 1 : 0;
+      ciclosBuenos = buena ? ciclosBuenos + 1 : 0;
+      if (ciclosMalos >= 2 && nivelCam < perfilesCam.length - 1) {
+        nivelCam++;
+        ciclosMalos = 0;
+        await aplicarPerfilCam();
+      } else if (ciclosBuenos >= 6 && nivelCam > (esTelefono() ? 1 : 0)) {
+        nivelCam--;
+        ciclosBuenos = 0;
+        await aplicarPerfilCam();
+      }
+    }
+
+    function iniciarMonitorCalidad() {
+      if (monitorId) clearInterval(monitorId);
+      statsPrev = {};
+      monitorId = setInterval(muestrearStats, 5000);
     }
 
     function esperarConexion(pc, ms = 15000) {
@@ -969,13 +1074,18 @@
       return encolarPub(async () => {
         const creados = [];
         for (const { trackName, track, maxBitrate } of entradas) {
+          if (trackName === 'screen') track.contentHint = 'detail';
+          if (trackName === 'camera') track.contentHint = 'motion';
           const tc = pcPub.addTransceiver(track, { direction: 'sendonly' });
-          if (maxBitrate && tc.sender.setParameters) {
+          if (trackName === 'camera' && esTelefono() && tc.setCodecPreferences && window.RTCRtpSender?.getCapabilities) {
             try {
-              const params = tc.sender.getParameters();
-              params.encodings = [{ maxBitrate, maxFramerate: 24 }];
-              await tc.sender.setParameters(params);
-            } catch {}
+              const codecs = RTCRtpSender.getCapabilities('video').codecs;
+              const h264 = codecs.filter((c) => /h264/i.test(c.mimeType));
+              const resto = codecs.filter((c) => !/h264/i.test(c.mimeType));
+              if (h264.length) tc.setCodecPreferences([...h264, ...resto]);
+            } catch (err) {
+              console.warn('[SFU pub] no se pudo preferir H264:', err.message);
+            }
           }
           transceiversPub[trackName] = tc;
           creados.push({ tc, trackName });
@@ -993,6 +1103,22 @@
           if (t.errorCode) console.error('[SFU pub] error en pista', t.trackName, t.errorCode, t.errorDescription);
         });
         await pcPub.setRemoteDescription(res.sessionDescription);
+        for (const { tc, trackName } of creados) {
+          const entrada = entradas.find((e) => e.trackName === trackName);
+          if (!entrada || !entrada.maxBitrate) continue;
+          try {
+            const params = tc.sender.getParameters();
+            if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+            params.encodings[0].maxBitrate = entrada.maxBitrate;
+            params.encodings[0].maxFramerate = trackName === 'screen' ? 15 : 24;
+            if (trackName === 'camera') params.encodings[0].scaleResolutionDownBy = perfilesCam[nivelCam].escala;
+            if (trackName === 'screen') params.degradationPreference = 'maintain-resolution';
+            await tc.sender.setParameters(params);
+            console.log('[SFU pub] bitrate fijado', trackName, entrada.maxBitrate);
+          } catch (err) {
+            console.warn('[SFU pub] no se pudo fijar bitrate de', trackName, err.message);
+          }
+        }
         const conectado = await esperarConexion(pcPub);
         console.log('[SFU pub] conexión con Cloudflare:', conectado ? 'establecida' : 'NO establecida', estadoPc(pcPub));
         if (!conectado) throw new Error('La conexión de publicación con Cloudflare no se estableció (ICE/DTLS)');
@@ -1145,6 +1271,7 @@
   pcPub = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
   pcSub = pcPub;
   vigilarPc(pcPub, 'pc');
+  iniciarMonitorCalidad();
   pcPub.ontrack = (ev) => {
     console.log('[SFU sub] ontrack mid=', ev.transceiver.mid, ev.track.kind);
     adjuntarTrackRemoto(ev.transceiver.mid, ev.track);
@@ -1186,7 +1313,7 @@
       const micTrack = streamLocal.getAudioTracks()[0];
       const camTrack = streamLocal.getVideoTracks()[0];
       if (micTrack) entradas.push({ trackName: 'microphone', track: micTrack });
-      if (camTrack) entradas.push({ trackName: 'camera', track: camTrack, maxBitrate: 450_000 });
+      if (camTrack) entradas.push({ trackName: 'camera', track: camTrack, maxBitrate: perfilesCam[nivelCam].maxBitrate });
       if (entradas.length) await publicarTracksLocales(entradas);
       await sincronizarSuscripciones();
     } else if (msg.tipo === 'participante-entro') {
@@ -1423,7 +1550,7 @@ btnPantalla.addEventListener('click', async () => {
       btnPantalla.classList.add('sel');
       const tile = obtenerTile(yo.identity + '-pantalla', 'Pantalla de ' + yo.name, { local: true, pantalla: true });
       tile.querySelector('video').srcObject = streamPantalla;
-      await publicarTracksLocales([{ trackName: 'screen', track, maxBitrate: 900_000 }]);
+      await publicarTracksLocales([{ trackName: 'screen', track, maxBitrate: 1_500_000 }]);
     } catch {}
   } else {
     pantallaActiva = false;
@@ -1605,6 +1732,7 @@ document.getElementById('btnFinalizar').addEventListener('click', () => {
 });
 
 function salirConMotivo(motivo) {
+  clearInterval(monitorId);
   clearInterval(relojId);
   clearInterval(esperaAnfitrionId);
   streamLocal?.getTracks().forEach((t) => t.stop());
