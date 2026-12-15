@@ -53,10 +53,6 @@ app.use(express.static('public'));
 app.use('/api/admin', adminRouter);
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public/admin.html')));
 
-app.get('/livekit-client.js', (req, res) => {
-  res.sendFile(path.join(__dirname, 'node_modules/livekit-client/dist/livekit-client.umd.js'));
-});
-
 function codigoSala() {
   const letras = 'abcdefghijkmnpqrstuvwxyz';
   const tramo = (n) => Array.from({ length: n }, () => letras[crypto.randomInt(letras.length)]).join('');
@@ -93,6 +89,28 @@ function registrarFallo(clave) {
 
 async function asegurarSala() {}
 
+const ESPERA_TTL = 10 * 60 * 1000;
+const ESPERA_ACTIVA = 15 * 1000;
+const MAX_ESPERA_POR_SALA = 50;
+const solicitudes = new Map();
+
+const timerEspera = setInterval(() => {
+  const ahora = Date.now();
+  for (const [id, s] of solicitudes) {
+    if (ahora - s.actividad > ESPERA_TTL) solicitudes.delete(id);
+  }
+}, 60 * 1000);
+timerEspera.unref();
+
+async function emitirToken(room, name, esHost) {
+  return emitirPaseSala({
+    room,
+    identity: crypto.randomUUID(),
+    name: String(name).trim().slice(0, 30) || 'Invitado',
+    host: !!esHost
+  });
+}
+
 app.post('/api/rooms', async (req, res) => {
   const { nombre = '', password = '', idAgencia, apiKeyAgencia, salaEspera = false } = req.body || {};
   let ag;
@@ -126,7 +144,7 @@ app.post('/api/rooms', async (req, res) => {
     if (!registrada) throw new Error('Código de sala duplicado');
   } catch (err) {
     console.error('[rooms] Error al registrar en BD:', err);
-    await finalizarSalaEnVivo(codigo);
+    await finalizarSalaEnVivo(codigo).catch(() => {});
     return res.status(500).json({ error: 'No se pudo registrar la sala en base de datos' });
   }
 
@@ -281,7 +299,7 @@ app.post('/api/rooms/:codigo/espera/resolver', exigirAnfitrion, async (req, res)
 app.post('/api/rooms/:codigo/silenciar', exigirAnfitrion, async (req, res) => {
   const { identity, excepto } = req.body;
   try {
-    await silenciarEnSala(req.params.codigo, { identity, excepto });
+    silenciarEnSala(req.params.codigo, { identity, excepto });
     await registrarAuditoria({
       codigoSala: req.params.codigo,
       tipoEvento: 'PARTICIPANTE_SILENCIADO',
@@ -298,7 +316,7 @@ app.post('/api/rooms/:codigo/silenciar', exigirAnfitrion, async (req, res) => {
 app.post('/api/rooms/:codigo/expulsar', exigirAnfitrion, async (req, res) => {
   try {
     const identidadExpulsada = String(req.body.identity || '');
-    await expulsarDeSala(req.params.codigo, identidadExpulsada);
+    expulsarDeSala(req.params.codigo, identidadExpulsada);
     await registrarAuditoria({
       codigoSala: req.params.codigo,
       tipoEvento: 'PARTICIPANTE_EXPULSADO',
@@ -371,7 +389,7 @@ async function mantenimiento() {
   try {
     const expiradas = await expirarSalasViejas(4);
     for (const codigo of expiradas) {
-      await finalizarSalaEnVivo(codigo);
+      await salas.deleteRoom(codigo).catch(() => {});
       almacen.eliminar(codigo);
       for (const [id, s] of solicitudes) {
         if (s.room === codigo) solicitudes.delete(id);
