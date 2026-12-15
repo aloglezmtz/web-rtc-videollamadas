@@ -1009,27 +1009,32 @@
           }
 
           if (pendientes.length && subSessionId) {
-            const res = await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/tracks`, 'POST', {
-              tracks: pendientes.map(({ p, trackName }) => ({
-                location: 'remote',
-                sessionId: p.pubSessionId,
-                trackName
-              }))
-            });
-            (res.tracks || []).forEach((t, i) => {
-              if (t.mid && pendientes[i]) {
-                const { p, trackName } = pendientes[i];
-                p.suscripciones[trackName] = t.mid;
-                p.mids[t.mid] = trackName;
-              }
-            });
-            if (res.requiresImmediateRenegotiation && res.sessionDescription) {
-              await pcSub.setRemoteDescription(res.sessionDescription);
-              const answer = await pcSub.createAnswer();
-              await pcSub.setLocalDescription(answer);
-              await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/renegotiate`, 'PUT', {
-                sessionDescription: { type: answer.type, sdp: pcSub.localDescription.sdp }
+            try {
+              const res = await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/tracks`, 'POST', {
+                tracks: pendientes.map(({ p, trackName }) => ({
+                  location: 'remote',
+                  sessionId: p.pubSessionId,
+                  trackName
+                }))
               });
+              (res.tracks || []).forEach((t, i) => {
+                if (t.mid && pendientes[i]) {
+                  const { p, trackName } = pendientes[i];
+                  p.suscripciones[trackName] = t.mid;
+                  p.mids[t.mid] = trackName;
+                }
+              });
+              if (res.requiresImmediateRenegotiation && res.sessionDescription) {
+                await pcSub.setRemoteDescription(res.sessionDescription);
+                const answer = await pcSub.createAnswer();
+                await pcSub.setLocalDescription(answer);
+                await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/renegotiate`, 'PUT', {
+                  sessionDescription: { type: answer.type, sdp: pcSub.localDescription.sdp }
+                });
+              }
+            } catch (err) {
+              console.warn('[SFU sub] reintentando en 2s:', err.message);
+              setTimeout(() => sincronizarSuscripciones(), 2000);
             }
           }
         });
@@ -1041,14 +1046,18 @@
         const tipo = dueño.mids[mid];
         if (tipo === 'screen') {
           const tile = obtenerTile(dueño.identity + '-pantalla', 'Pantalla de ' + (dueño.name || 'Invitado'), { pantalla: true });
-          tile.querySelector('video').srcObject = new MediaStream([track]);
+          const v = tile.querySelector('video');
+          v.srcObject = new MediaStream([track]);
+          v.play().catch(() => {});
           return;
         }
         const tile = obtenerTile(dueño.identity, dueño.name || 'Invitado', { base: dueño.name || 'Invitado' });
         const video = tile.querySelector('video');
-        if (!video.srcObject) video.srcObject = new MediaStream();
-        video.srcObject.getTracks().filter((t) => t.kind === track.kind).forEach((t) => video.srcObject.removeTrack(t));
-        video.srcObject.addTrack(track);
+        const stream = video.srcObject instanceof MediaStream ? video.srcObject : new MediaStream();
+        stream.getTracks().filter((t) => t.kind === track.kind).forEach((t) => stream.removeTrack(t));
+        stream.addTrack(track);
+        video.srcObject = stream;
+        video.play().catch(() => {});
       }
       async function conectarSala(ticket) {
   const { iceServers } = await apiJson('/api/rooms/sfu/ice-servers');
