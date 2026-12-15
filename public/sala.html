@@ -916,6 +916,21 @@
       return data;
     }
 
+    function esperarIceGathering(pc, ms = 2500) {
+      if (pc.iceGatheringState === 'complete') return Promise.resolve();
+      return new Promise((resolve) => {
+        const t = setTimeout(resolve, ms);
+        const fn = () => {
+          if (pc.iceGatheringState === 'complete') {
+            clearTimeout(t);
+            pc.removeEventListener('icegatheringstatechange', fn);
+            resolve();
+          }
+        };
+        pc.addEventListener('icegatheringstatechange', fn);
+      });
+    }
+
     async function publicarTracksLocales(entradas) {
       return encolarPub(async () => {
         const creados = [];
@@ -933,6 +948,7 @@
         }
         const offer = await pcPub.createOffer();
         await pcPub.setLocalDescription(offer);
+        await esperarIceGathering(pcPub);
         const payloadTracks = creados.map(({ tc, trackName }) => ({ location: 'local', mid: tc.mid, trackName }));
         const res = await apiJson(`/api/rooms/sfu/sessions/${pubSessionId}/tracks`, 'POST', {
           sessionDescription: { type: offer.type, sdp: pcPub.localDescription.sdp },
@@ -1041,6 +1057,7 @@
                 await pcSub.setRemoteDescription(res.sessionDescription);
                 const answer = await pcSub.createAnswer();
                 await pcSub.setLocalDescription(answer);
+                await esperarIceGathering(pcSub);
                 await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/renegotiate`, 'PUT', {
                   sessionDescription: { type: answer.type, sdp: pcSub.localDescription.sdp }
                 });
