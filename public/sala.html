@@ -685,8 +685,7 @@
     </div>
   </div>
 
-  <script src="/livekit-client.js"></script>
-  <script>
+    <script>
     const videosGrid = document.getElementById('videos');
     const roomId = window.location.pathname.slice(1);
     if (!/^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(roomId)) window.location.href = '/';
@@ -919,7 +918,7 @@
 
     async function publicarTracksLocales(entradas) {
       return encolarPub(async () => {
-        const payloadTracks = [];
+        const creados = [];
         for (const { trackName, track, maxBitrate } of entradas) {
           const tc = pcPub.addTransceiver(track, { direction: 'sendonly' });
           if (maxBitrate && tc.sender.setParameters) {
@@ -930,10 +929,11 @@
             } catch {}
           }
           transceiversPub[trackName] = tc;
-          payloadTracks.push({ location: 'local', mid: tc.mid, trackName });
+          creados.push({ tc, trackName });
         }
         const offer = await pcPub.createOffer();
         await pcPub.setLocalDescription(offer);
+        const payloadTracks = creados.map(({ tc, trackName }) => ({ location: 'local', mid: tc.mid, trackName }));
         const res = await apiJson(`/api/rooms/sfu/sessions/${pubSessionId}/tracks`, 'POST', {
           sessionDescription: { type: offer.type, sdp: pcPub.localDescription.sdp },
           tracks: payloadTracks
