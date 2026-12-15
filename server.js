@@ -11,11 +11,19 @@ try {
 
 const express = require('express');
 const crypto = require('crypto');
-const { AccessToken, RoomServiceClient, TrackType } = require('livekit-server-sdk');
+const http = require('http');
+const {
+  validarEntornoCloudflare,
+  emitirPaseSala,
+  silenciarEnSala,
+  expulsarDeSala,
+  finalizarSalaEnVivo,
+  adjuntarWebSocket
+} = require('./lib/cloudflareRealtime');
 const { router: adminRouter } = require('./routes/admin');
 const { resolverAgencia } = require('./lib/adminDb');
 const almacen = require('./almacen');
-const { router: roomsRouter, registrarSalaActiva, webhookHandler } = require('./routes/rooms');
+const { router: roomsRouter, registrarSalaActiva } = require('./routes/rooms');
 const {
   pool,
   registrarAuditoria,
@@ -26,25 +34,17 @@ const {
   limpiarSesionesAdminExpiradas
 } = require('./lib/secureDb');
 
-const { LIVEKIT_URL, LIVEKIT_API_KEY: API_KEY, LIVEKIT_API_SECRET: API_SECRET } = process.env;
-const faltantes = ['LIVEKIT_URL', 'LIVEKIT_API_KEY', 'LIVEKIT_API_SECRET'].filter((k) => !process.env[k]);
-if (faltantes.length) {
-  console.error(`Faltan variables de entorno: ${faltantes.join(', ')} (defínelas en .env o en Render)`);
-  process.exit(1);
-}
+validarEntornoCloudflare();
+
 
 const app = express();
 app.set('trust proxy', 1);
 
-const URL_CLIENTE = LIVEKIT_URL.replace(/^http/, 'ws');
-const URL_API = LIVEKIT_URL.replace(/^ws/, 'http');
 
 const MAX_USUARIOS = 50;
 const FORMATO_SALA = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
-const salas = new RoomServiceClient(URL_API, API_KEY, API_SECRET);
 
-app.post('/api/livekit/webhook', express.raw({ type: '*/*' }), webhookHandler);
 app.use('/api/rooms', roomsRouter);
 
 app.use(express.json());
@@ -91,42 +91,7 @@ function registrarFallo(clave) {
   }
 }
 
-async function asegurarSala(name) {
-  const existentes = await salas.listRooms([name]);
-  if (existentes.length === 0) {
-    await salas.createRoom({ name, maxParticipants: MAX_USUARIOS, emptyTimeout: 300 });
-  }
-}
-
-const ESPERA_TTL = 10 * 60 * 1000;
-const ESPERA_ACTIVA = 15 * 1000;
-const MAX_ESPERA_POR_SALA = 50;
-const solicitudes = new Map();
-
-const timerEspera = setInterval(() => {
-  const ahora = Date.now();
-  for (const [id, s] of solicitudes) {
-    if (ahora - s.actividad > ESPERA_TTL) solicitudes.delete(id);
-  }
-}, 60 * 1000);
-timerEspera.unref();
-
-async function emitirToken(room, name, esHost) {
-  const token = new AccessToken(API_KEY, API_SECRET, {
-    identity: crypto.randomUUID(),
-    name: String(name).trim().slice(0, 30) || 'Invitado',
-    metadata: JSON.stringify({ host: esHost }),
-    ttl: '2h'
-  });
-  token.addGrant({
-    room,
-    roomJoin: true,
-    canPublish: true,
-    canSubscribe: true,
-    canPublishData: true
-  });
-  return token.toJwt();
-}
+async function asegurarSala() {}
 
 app.post('/api/rooms', async (req, res) => {
   const { nombre = '', password = '', idAgencia, apiKeyAgencia, salaEspera = false } = req.body || {};
@@ -149,20 +114,7 @@ app.post('/api/rooms', async (req, res) => {
     return res.status(500).json({ error: 'No se pudo crear la sala' });
   }
 
-  const tokenHost = new AccessToken(API_KEY, API_SECRET, {
-    identity: `anfitrion-${crypto.randomUUID()}`,
-    name: 'Anfitrión',
-    metadata: JSON.stringify({ host: true }),
-    ttl: '2h'
-  });
-  tokenHost.addGrant({
-    room: codigo,
-    roomJoin: true,
-    canPublish: true,
-    canSubscribe: true,
-    canPublishData: true
-  });
-  const token = await tokenHost.toJwt();
+  const token = await emitirToken(codigo, 'Anfitrión', true);
 
   try {
     const registrada = await registrarSalaActiva({
@@ -174,7 +126,7 @@ app.post('/api/rooms', async (req, res) => {
     if (!registrada) throw new Error('Código de sala duplicado');
   } catch (err) {
     console.error('[rooms] Error al registrar en BD:', err);
-    await salas.deleteRoom(codigo).catch(() => {});
+    await finalizarSalaEnVivo(codigo);
     return res.status(500).json({ error: 'No se pudo registrar la sala en base de datos' });
   }
 
@@ -251,7 +203,7 @@ app.post('/token', async (req, res) => {
     return res.status(500).json({ error: 'No se pudo preparar la sala' });
   }
 
-  res.json({ token: await emitirToken(room, name, esHost), url: URL_CLIENTE });
+  res.json({ token: await emitirToken(room, name, esHost) });
 });
 
 app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
@@ -273,7 +225,7 @@ app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
     await asegurarSala(solicitud.room);
     const token = await emitirToken(solicitud.room, solicitud.nombre, false);
     solicitudes.delete(req.params.solicitudId);
-    res.json({ estado: 'admitido', token, url: URL_CLIENTE });
+    res.json({ estado: 'admitido', token });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo preparar la sala' });
@@ -329,15 +281,7 @@ app.post('/api/rooms/:codigo/espera/resolver', exigirAnfitrion, async (req, res)
 app.post('/api/rooms/:codigo/silenciar', exigirAnfitrion, async (req, res) => {
   const { identity, excepto } = req.body;
   try {
-    const participantes = await salas.listParticipants(req.params.codigo);
-    for (const p of participantes) {
-      if (identity ? p.identity !== identity : p.identity === excepto) continue;
-      for (const t of p.tracks) {
-        if (t.type === TrackType.AUDIO && !t.muted) {
-          await salas.mutePublishedTrack(req.params.codigo, p.identity, t.sid, true);
-        }
-      }
-    }
+    await silenciarEnSala(req.params.codigo, { identity, excepto });
     await registrarAuditoria({
       codigoSala: req.params.codigo,
       tipoEvento: 'PARTICIPANTE_SILENCIADO',
@@ -354,7 +298,7 @@ app.post('/api/rooms/:codigo/silenciar', exigirAnfitrion, async (req, res) => {
 app.post('/api/rooms/:codigo/expulsar', exigirAnfitrion, async (req, res) => {
   try {
     const identidadExpulsada = String(req.body.identity || '');
-    await salas.removeParticipant(req.params.codigo, identidadExpulsada);
+    await expulsarDeSala(req.params.codigo, identidadExpulsada);
     await registrarAuditoria({
       codigoSala: req.params.codigo,
       tipoEvento: 'PARTICIPANTE_EXPULSADO',
@@ -372,7 +316,7 @@ app.post('/api/rooms/:codigo/finalizar', exigirAnfitrion, async (req, res) => {
   const codigo = req.params.codigo;
   try {
     const archivada = await archivarYBorrarSala(codigo, 'finalizada_por_host');
-    await salas.deleteRoom(codigo).catch((e) => console.warn('[finalizar] deleteRoom:', e.message));
+    await finalizarSalaEnVivo(codigo);
     almacen.eliminar(codigo);
     for (const [id, s] of solicitudes) {
       if (s.room === codigo) solicitudes.delete(id);
@@ -427,7 +371,7 @@ async function mantenimiento() {
   try {
     const expiradas = await expirarSalasViejas(4);
     for (const codigo of expiradas) {
-      await salas.deleteRoom(codigo).catch(() => {});
+      await finalizarSalaEnVivo(codigo);
       almacen.eliminar(codigo);
       for (const [id, s] of solicitudes) {
         if (s.room === codigo) solicitudes.delete(id);
@@ -445,11 +389,13 @@ const timerMant = setInterval(mantenimiento, 5 * 60 * 1000);
 mantenimiento();
 
 const PORT = process.env.PORT || 3000;
-const server = app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Servidor corriendo en http://localhost:${PORT}`);
-});
+const server = http.createServer(app);
+adjuntarWebSocket(server);
 server.keepAliveTimeout = 65 * 1000;
 server.headersTimeout = 66 * 1000;
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Servidor corriendo en http://localhost:${PORT}`);
+});
 
 let cerrando = false;
 async function apagar(senal) {

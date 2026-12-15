@@ -1,75 +1,75 @@
 const express = require('express');
-const { WebhookReceiver } = require('livekit-server-sdk');
-const almacen = require('../almacen');
 const {
   registrarAuditoria,
   registrarSalaActiva,
-  registrarParticipante,
-  registrarSalidaParticipante,
-  archivarYBorrarSala,
   obtenerHistorial
 } = require('../lib/secureDb');
+const {
+  generarIceServers,
+  crearSesionSfu,
+  negociarTracksSfu,
+  renegociarSesionSfu,
+  cerrarTracksSfu
+} = require('../lib/cloudflareRealtime');
 
 const router = express.Router();
-const receiver = new WebhookReceiver(
-  process.env.LIVEKIT_API_KEY,
-  process.env.LIVEKIT_API_SECRET
-);
 
-// Webhook de LiveKit
-async function webhookHandler(req, res) {
-
-  let event;
+router.get('/sfu/ice-servers', async (_req, res) => {
   try {
-    const bodyStr = Buffer.isBuffer(req.body)
-      ? req.body.toString('utf8')
-      : (typeof req.body === 'string' ? req.body : JSON.stringify(req.body));
-    event = await receiver.receive(bodyStr, req.get('Authorization'));
+    const datos = await generarIceServers();
+    res.json(datos);
   } catch (err) {
-    console.error('[webhook] Firma inválida:', err.message);
-    return res.status(401).json({ error: 'Webhook inválido' });
+    console.error('[turn] Error:', err.message);
+    res.status(err.status || 502).json({ error: err.message });
   }
+});
 
-
+router.post('/sfu/sessions', async (_req, res) => {
   try {
-    const codigo = event.room && event.room.name;
-    console.log(`[webhook] ${event.event} sala=${codigo || '-'}`);
+    const datos = await crearSesionSfu();
+    res.json(datos);
+  } catch (err) {
+    console.error('[sfu/sessions] Error:', err.message);
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
 
-    if (codigo) {
-      if (event.event === 'participant_joined' && event.participant) {
-        let esHost = false;
-        try { esHost = JSON.parse(event.participant.metadata || '{}').host === true; } catch {}
-        await registrarParticipante(codigo, {
-          identity: event.participant.identity,
-          name: event.participant.name,
-          rol: esHost ? 'host' : 'invitado'
-        });
-      } else if (event.event === 'participant_left' && event.participant) {
-        await registrarSalidaParticipante(codigo, event.participant.identity);
-      } else if (event.event === 'room_finished') {
-
-        const archivada = await archivarYBorrarSala(codigo, 'todos_salieron');
-        if (archivada) {
-          await registrarAuditoria({
-            codigoSala: codigo,
-            tipoEvento: 'SALA_FINALIZADA_WEBHOOK',
-            detalle: { motivo: 'todos_salieron' }
-          });
-        }
-        almacen.eliminar(codigo);
-      }
+router.post('/sfu/sessions/:sessionId/tracks', express.json({ limit: '1mb' }), async (req, res) => {
+  try {
+    const tracks = Array.isArray(req.body?.tracks) ? req.body.tracks : [];
+    const tieneLocal = tracks.some((t) => t.location === 'local');
+    const tieneRemote = tracks.some((t) => t.location === 'remote');
+    if (tieneLocal && tieneRemote) {
+      return res.status(400).json({ error: 'No mezcles pistas local y remote en la misma petición' });
     }
-    res.status(200).json({ ok: true });
+    const datos = await negociarTracksSfu(req.params.sessionId, req.body);
+    res.json(datos);
   } catch (err) {
-    console.error('[webhook] Error procesando evento:', err);
-    res.status(500).json({ error: 'Error procesando webhook' });
+    console.error('[sfu/tracks] Error:', err.message);
+    res.status(err.status || 502).json({ error: err.message });
   }
-}
+});
 
+router.put('/sfu/sessions/:sessionId/renegotiate', express.json({ limit: '1mb' }), async (req, res) => {
+  try {
+    const datos = await renegociarSesionSfu(req.params.sessionId, req.body);
+    res.json(datos);
+  } catch (err) {
+    console.error('[sfu/renegotiate] Error:', err.message);
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
 
-router.post('/webhook', express.raw({ type: '*/*' }), webhookHandler);
+router.put('/sfu/sessions/:sessionId/tracks/close', express.json({ limit: '1mb' }), async (req, res) => {
+  try {
+    const datos = await cerrarTracksSfu(req.params.sessionId, req.body);
+    res.json(datos);
+  } catch (err) {
+    console.error('[sfu/close] Error:', err.message);
+    res.status(err.status || 502).json({ error: err.message });
+  }
+});
 
-// Consultar historial de una sala
 router.post('/:codigo/historial', express.json(), async (req, res) => {
   try {
     const { hostKey } = req.body || {};
@@ -93,4 +93,4 @@ router.post('/:codigo/historial', express.json(), async (req, res) => {
   }
 });
 
-module.exports = { router, registrarSalaActiva, webhookHandler };
+module.exports = { router, registrarSalaActiva };
