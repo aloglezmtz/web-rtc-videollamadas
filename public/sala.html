@@ -939,6 +939,19 @@
           tracks: payloadTracks
         });
         await pcPub.setRemoteDescription(res.sessionDescription);
+        if (!['connected', 'completed'].includes(pcPub.iceConnectionState)) {
+          await new Promise((resolve) => {
+            const t = setTimeout(resolve, 4000);
+            const onState = () => {
+              if (['connected', 'completed'].includes(pcPub.iceConnectionState)) {
+                clearTimeout(t);
+                pcPub.removeEventListener('iceconnectionstatechange', onState);
+                resolve();
+              }
+            };
+            pcPub.addEventListener('iceconnectionstatechange', onState);
+          });
+        }
         const publicados = {};
         entradas.forEach((e) => { publicados[e.trackName] = e.trackName; });
         if (ws && ws.readyState === 1) {
