@@ -176,9 +176,9 @@ router.get('/export/consumo.csv', ah(async (req, res) => {
   enviarCSV(res, `consumo-mensual-${anio || 'completo'}.csv`, csv);
 }));
 
-router.post('/usuarios', ah(async (req, res) => {
+router.get('/export/historial.csv', ah(async (req, res) => {
   if (req.actorId !== '1') {
-    return res.status(403).json({ error: 'Solo el administrador principal puede crear usuarios' });
+    return res.status(403).json({ error: 'Solo el administrador principal puede descargar este reporte' });
   }
   const anio = enteroEn(req.query.anio, 2000, 2100);
   const mes = enteroEn(req.query.mes, 1, 12);
