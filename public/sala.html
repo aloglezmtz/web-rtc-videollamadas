@@ -760,9 +760,37 @@
     }
 
     function encolarSub(fn) {
-      const p = colaSub.then(fn, fn);
-      colaSub = p.catch(() => {});
-      return p;
+      return encolarPub(fn);
+    }
+
+    function estadoPc(pc) {
+      return `conn=${pc.connectionState} ice=${pc.iceConnectionState} gather=${pc.iceGatheringState} sig=${pc.signalingState}`;
+    }
+
+    function vigilarPc(pc, etiqueta) {
+      pc.addEventListener('connectionstatechange', () => console.log(`[${etiqueta}] connectionState=${pc.connectionState}`));
+      pc.addEventListener('iceconnectionstatechange', () => console.log(`[${etiqueta}] iceConnectionState=${pc.iceConnectionState}`));
+      pc.addEventListener('icegatheringstatechange', () => console.log(`[${etiqueta}] iceGatheringState=${pc.iceGatheringState}`));
+      pc.addEventListener('signalingstatechange', () => console.log(`[${etiqueta}] signalingState=${pc.signalingState}`));
+      pc.addEventListener('icecandidateerror', (ev) => console.warn(`[${etiqueta}] icecandidateerror`, ev.errorCode, ev.errorText, ev.url));
+    }
+
+    function esperarConexion(pc, ms = 15000) {
+      const ok = () => pc.connectionState === 'connected' || ['connected', 'completed'].includes(pc.iceConnectionState);
+      if (ok()) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const t = setTimeout(() => { limpiar(); resolve(false); }, ms);
+        const fn = () => {
+          if (ok()) { clearTimeout(t); limpiar(); resolve(true); }
+          else if (pc.connectionState === 'failed' || pc.iceConnectionState === 'failed') { clearTimeout(t); limpiar(); resolve(false); }
+        };
+        const limpiar = () => {
+          pc.removeEventListener('connectionstatechange', fn);
+          pc.removeEventListener('iceconnectionstatechange', fn);
+        };
+        pc.addEventListener('connectionstatechange', fn);
+        pc.addEventListener('iceconnectionstatechange', fn);
+      });
     }
 
     function pedirMedios(camId, micId) {
@@ -911,8 +939,14 @@
         opts.body = JSON.stringify(body);
       }
       const resp = await fetch(url, opts);
-      const data = await resp.json();
-      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) {
+        const err = new Error(data.error || `HTTP ${resp.status}`);
+        err.status = resp.status;
+        err.detalle = data.detalle;
+        console.error(`[api] ${method} ${url} -> ${resp.status}`, data);
+        throw err;
+      }
       return data;
     }
 
@@ -954,20 +988,14 @@
           sessionDescription: { type: offer.type, sdp: pcPub.localDescription.sdp },
           tracks: payloadTracks
         });
+        console.log('[SFU pub] publicado en sesión', pubSessionId, JSON.stringify(res.tracks), 'renegociar=', res.requiresImmediateRenegotiation, estadoPc(pcPub));
+        (res.tracks || []).forEach((t) => {
+          if (t.errorCode) console.error('[SFU pub] error en pista', t.trackName, t.errorCode, t.errorDescription);
+        });
         await pcPub.setRemoteDescription(res.sessionDescription);
-        if (!['connected', 'completed'].includes(pcPub.iceConnectionState)) {
-          await new Promise((resolve) => {
-            const t = setTimeout(resolve, 4000);
-            const onState = () => {
-              if (['connected', 'completed'].includes(pcPub.iceConnectionState)) {
-                clearTimeout(t);
-                pcPub.removeEventListener('iceconnectionstatechange', onState);
-                resolve();
-              }
-            };
-            pcPub.addEventListener('iceconnectionstatechange', onState);
-          });
-        }
+        const conectado = await esperarConexion(pcPub);
+        console.log('[SFU pub] conexión con Cloudflare:', conectado ? 'establecida' : 'NO establecida', estadoPc(pcPub));
+        if (!conectado) throw new Error('La conexión de publicación con Cloudflare no se estableció (ICE/DTLS)');
         const publicados = {};
         entradas.forEach((e) => { publicados[e.trackName] = e.trackName; });
         if (ws && ws.readyState === 1) {
@@ -995,7 +1023,9 @@
         });
       }
 
-      async function sincronizarSuscripciones() {
+      let reintentosSub = 0;
+
+      function calcularCambiosSub() {
         const remotos = [...participantes.values()].filter((p) => p.identity !== yo.identity && p.pubSessionId);
         const limiteCam = maxCamarasRemotas();
         let camarasSuscritas = 0;
@@ -1022,15 +1052,20 @@
             }
           }
         }
+        return { pendientes, cerrarMids };
+      }
 
-        if (!pendientes.length && !cerrarMids.length) return;
-
+      async function sincronizarSuscripciones() {
+        if (!yo) return;
         await encolarSub(async () => {
+          const { pendientes, cerrarMids } = calcularCambiosSub();
+          if (!pendientes.length && !cerrarMids.length) return;
+
           if (cerrarMids.length && subSessionId) {
             await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/tracks/close`, 'PUT', {
               tracks: cerrarMids.map((x) => ({ mid: x.mid })),
               force: false
-            }).catch(() => {});
+            }).catch((err) => console.warn('[SFU sub] cierre de pistas falló:', err.message));
             cerrarMids.forEach(({ p, trackName }) => {
               delete p.suscripciones[trackName];
               if (trackName === 'screen') quitarTile(p.identity + '-pantalla');
@@ -1039,18 +1074,26 @@
 
           if (pendientes.length && subSessionId) {
             try {
-              const res = await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/tracks`, 'POST', {
-                tracks: pendientes.map(({ p, trackName }) => ({
-                  location: 'remote',
-                  sessionId: p.pubSessionId,
-                  trackName
-                }))
-              });
-              (res.tracks || []).forEach((t, i) => {
-                if (t.mid && pendientes[i]) {
-                  const { p, trackName } = pendientes[i];
-                  p.suscripciones[trackName] = t.mid;
-                  p.mids[t.mid] = trackName;
+              if (!(await esperarConexion(pcSub, 10000))) {
+                throw new Error('La conexión propia con Cloudflare aún no está establecida: ' + estadoPc(pcSub));
+              }
+              const pedidas = pendientes.map(({ p, trackName }) => ({
+                location: 'remote',
+                sessionId: p.pubSessionId,
+                trackName
+              }));
+              console.log('[SFU sub] sesión propia:', subSessionId, 'pidiendo:', JSON.stringify(pedidas), estadoPc(pcSub));
+              const res = await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/tracks`, 'POST', { tracks: pedidas });
+              (res.tracks || []).forEach((t) => {
+                const idx = pedidas.findIndex((x) => x.trackName === t.trackName && x.sessionId === t.sessionId);
+                const objetivo = pendientes[idx >= 0 ? idx : (res.tracks || []).indexOf(t)];
+                if (t.errorCode) {
+                  console.error('[SFU sub] Cloudflare rechazó la pista', t.trackName, t.errorCode, t.errorDescription);
+                  return;
+                }
+                if (t.mid && objetivo) {
+                  objetivo.p.suscripciones[objetivo.trackName] = t.mid;
+                  objetivo.p.mids[t.mid] = objetivo.trackName;
                 }
               });
               if (res.requiresImmediateRenegotiation && res.sessionDescription) {
@@ -1061,10 +1104,13 @@
                 await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/renegotiate`, 'PUT', {
                   sessionDescription: { type: answer.type, sdp: pcSub.localDescription.sdp }
                 });
+                console.log('[SFU sub] renegociación completa', estadoPc(pcSub));
               }
+              reintentosSub = 0;
             } catch (err) {
-              console.warn('[SFU sub] reintentando en 2s:', err.message);
-              setTimeout(() => sincronizarSuscripciones(), 2000);
+              reintentosSub++;
+              console.warn(`[SFU sub] fallo (${err.status || 'sin status'}): ${err.message}. Detalle:`, err.detalle, estadoPc(pcSub));
+              if (reintentosSub <= 6) setTimeout(() => sincronizarSuscripciones(), Math.min(1000 * reintentosSub, 5000));
             }
           }
         });
@@ -1090,17 +1136,24 @@
         video.play().catch(() => {});
       }
       async function conectarSala(ticket) {
-  const { iceServers } = await apiJson('/api/rooms/sfu/ice-servers');
-  pcPub = new RTCPeerConnection({ iceServers });
-  pcSub = new RTCPeerConnection({ iceServers });
-  pcSub.ontrack = (ev) => adjuntarTrackRemoto(ev.transceiver.mid, ev.track);
+  const datosIce = await apiJson('/api/rooms/sfu/ice-servers');
+  const iceServers = (datosIce.iceServers || []).map((srv) => {
+    const urls = [].concat(srv.urls || []).filter((u) => !/:53(\?|$)/.test(u));
+    return { ...srv, urls };
+  }).filter((srv) => srv.urls.length);
+  console.log('[ICE] servidores:', JSON.stringify(iceServers.map((x) => x.urls)));
+  pcPub = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
+  pcSub = pcPub;
+  vigilarPc(pcPub, 'pc');
+  pcPub.ontrack = (ev) => {
+    console.log('[SFU sub] ontrack mid=', ev.transceiver.mid, ev.track.kind);
+    adjuntarTrackRemoto(ev.transceiver.mid, ev.track);
+  };
 
-  const [sPub, sSub] = await Promise.all([
-    apiJson('/api/rooms/sfu/sessions', 'POST'),
-    apiJson('/api/rooms/sfu/sessions', 'POST')
-  ]);
-  pubSessionId = sPub.sessionId;
-  subSessionId = sSub.sessionId;
+  const sesion = await apiJson('/api/rooms/sfu/sessions', 'POST');
+  pubSessionId = sesion.sessionId;
+  subSessionId = sesion.sessionId;
+  console.log('[SFU] sessionId (publica y suscribe):', pubSessionId);
 
   streamLocal = await pedirMedios(selCamara.value, selMic.value);
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -1143,8 +1196,13 @@
     } else if (msg.tipo === 'tracks-actualizados') {
       const p = participantes.get(msg.identity);
       if (p) {
+        if (p.pubSessionId && p.pubSessionId !== msg.pubSessionId) {
+          p.suscripciones = {};
+          p.mids = {};
+        }
         p.pubSessionId = msg.pubSessionId;
         p.tracks = msg.tracks || {};
+        console.log('[WS] tracks-actualizados de', msg.identity, 'sessionId remoto=', msg.pubSessionId, 'propio=', pubSessionId);
         await sincronizarSuscripciones();
       }
     } else if (msg.tipo === 'estado-actualizado') {
@@ -1552,7 +1610,6 @@ function salirConMotivo(motivo) {
   streamLocal?.getTracks().forEach((t) => t.stop());
   streamPantalla?.getTracks().forEach((t) => t.stop());
   pcPub?.close();
-  pcSub?.close();
   if (ws && ws.readyState === 1) ws.close();
   const textos = { 4: 'El anfitrión te sacó de la sala', 5: 'La reunión terminó' };
   document.body.innerHTML = `<div class="salida"><h2>${textos[motivo] || 'Saliste de la sala'}</h2><p><a href="">Volver a entrar</a><a href="/">Ir al inicio</a></p></div>`;
@@ -1561,7 +1618,6 @@ function salirConMotivo(motivo) {
 document.getElementById('btnSalir').addEventListener('click', () => salirConMotivo(0));
 window.addEventListener('beforeunload', () => {
   pcPub?.close();
-  pcSub?.close();
   ws?.close();
 });
 window.addEventListener('resize', () => { if (yo) sincronizarSuscripciones(); });

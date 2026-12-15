@@ -20,7 +20,7 @@ router.get('/sfu/ice-servers', async (_req, res) => {
     res.json(datos);
   } catch (err) {
     console.error('[turn] Error:', err.message);
-    res.status(err.status || 502).json({ error: err.message });
+    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
   }
 });
 
@@ -30,7 +30,7 @@ router.post('/sfu/sessions', async (_req, res) => {
     res.json(datos);
   } catch (err) {
     console.error('[sfu/sessions] Error:', err.message);
-    res.status(err.status || 502).json({ error: err.message });
+    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
   }
 });
 
@@ -42,11 +42,12 @@ router.post('/sfu/sessions/:sessionId/tracks', express.json({ limit: '1mb' }), a
     if (tieneLocal && tieneRemote) {
       return res.status(400).json({ error: 'No mezcles pistas local y remote en la misma petición' });
     }
+    console.log('[sfu/tracks] sesión', req.params.sessionId, JSON.stringify(tracks));
     const datos = await negociarTracksSfu(req.params.sessionId, req.body);
     res.json(datos);
   } catch (err) {
-    console.error('[sfu/tracks] Error:', err.message);
-    res.status(err.status || 502).json({ error: err.message });
+    console.error('[sfu/tracks] Error:', err.status, err.message, JSON.stringify(err.detalle));
+    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
   }
 });
 
@@ -56,7 +57,7 @@ router.put('/sfu/sessions/:sessionId/renegotiate', express.json({ limit: '1mb' }
     res.json(datos);
   } catch (err) {
     console.error('[sfu/renegotiate] Error:', err.message);
-    res.status(err.status || 502).json({ error: err.message });
+    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
   }
 });
 
@@ -66,7 +67,7 @@ router.put('/sfu/sessions/:sessionId/tracks/close', express.json({ limit: '1mb' 
     res.json(datos);
   } catch (err) {
     console.error('[sfu/close] Error:', err.message);
-    res.status(err.status || 502).json({ error: err.message });
+    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
   }
 });
 
