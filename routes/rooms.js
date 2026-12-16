@@ -73,9 +73,8 @@ router.put('/sfu/sessions/:sessionId/tracks/close', express.json({ limit: '1mb' 
 
 router.post('/:codigo/historial', express.json(), async (req, res) => {
   try {
-    if (!/^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(req.params.codigo)) return res.status(400).json({ error: 'Código de sala inválido' });
     const { hostKey } = req.body || {};
-    if (typeof hostKey !== 'string' || hostKey.length < 8 || hostKey.length > 256) return res.status(400).json({ error: 'hostKey inválido' });
+    if (!hostKey) return res.status(400).json({ error: 'Falta hostKey' });
 
     const historial = await obtenerHistorial(req.params.codigo, hostKey);
     if (historial === null) return res.status(404).json({ error: 'No hay historial para esta sala' });

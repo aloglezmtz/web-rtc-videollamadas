@@ -44,6 +44,8 @@ app.set('trust proxy', 1);
 const MAX_USUARIOS = 50;
 const FORMATO_SALA = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
+const asincrono = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
 
 app.use('/api/rooms', roomsRouter);
 
@@ -142,19 +144,18 @@ app.post('/api/rooms', async (req, res) => {
       hostKey
     });
     if (!registrada) throw new Error('Código de sala duplicado');
+    await almacen.crear(codigo, {
+      nombre: String(nombre).trim().slice(0, 60),
+      passwordHash: password ? hashClave(password) : null,
+      hostHash: hashClave(hostKey),
+      salaEspera: salaEspera === true,
+      creada: Date.now()
+    });
   } catch (err) {
     console.error('[rooms] Error al registrar en BD:', err);
     await finalizarSalaEnVivo(codigo).catch(() => {});
     return res.status(500).json({ error: 'No se pudo registrar la sala en base de datos' });
   }
-
-  almacen.crear(codigo, {
-    nombre: String(nombre).trim().slice(0, 60),
-    passwordHash: password ? hashClave(password) : null,
-    hostHash: hashClave(hostKey),
-    salaEspera: salaEspera === true,
-    creada: Date.now()
-  });
 
   await registrarAuditoria({
     codigoSala: codigo,
@@ -166,15 +167,15 @@ app.post('/api/rooms', async (req, res) => {
   res.json({ room: codigo, hostKey });
 });
 
-app.get('/api/rooms/:codigo/info', (req, res) => {
-  const sala = FORMATO_SALA.test(req.params.codigo) && almacen.obtener(req.params.codigo);
+app.get('/api/rooms/:codigo/info', asincrono(async (req, res) => {
+  const sala = FORMATO_SALA.test(req.params.codigo) && await almacen.obtener(req.params.codigo);
   if (!sala) return res.status(404).json({ error: 'Sala no encontrada' });
   res.json({ nombre: sala.nombre, protegida: !!sala.passwordHash, salaEspera: !!sala.salaEspera });
-});
+}));
 
-app.post('/token', async (req, res) => {
+app.post('/token', asincrono(async (req, res) => {
   const { room = '', name = 'Invitado', password = '', hostKey = '' } = req.body || {};
-  const sala = FORMATO_SALA.test(room) && almacen.obtener(room);
+  const sala = FORMATO_SALA.test(room) && await almacen.obtener(room);
   if (!sala) {
     return res.status(404).json({ error: 'Sala no encontrada' });
   }
@@ -222,7 +223,7 @@ app.post('/token', async (req, res) => {
   }
 
   res.json({ token: await emitirToken(room, name, esHost) });
-});
+}));
 
 app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
   const solicitud = FORMATO_SALA.test(req.params.codigo) && solicitudes.get(req.params.solicitudId);
@@ -250,8 +251,8 @@ app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
   }
 });
 
-function exigirAnfitrion(req, res, next) {
-  const sala = FORMATO_SALA.test(req.params.codigo) && almacen.obtener(req.params.codigo);
+const exigirAnfitrion = asincrono(async (req, res, next) => {
+  const sala = FORMATO_SALA.test(req.params.codigo) && await almacen.obtener(req.params.codigo);
   const hostKey = req.body && req.body.hostKey;
   if (!sala || !hostKey || !claveValida(hostKey, sala.hostHash)) {
     registrarAuditoria({
@@ -263,7 +264,7 @@ function exigirAnfitrion(req, res, next) {
     return res.status(403).json({ error: 'No eres el anfitrión de esta sala' });
   }
   next();
-}
+});
 
 app.post('/api/rooms/:codigo/espera/pendientes', exigirAnfitrion, (req, res) => {
   const ahora = Date.now();
@@ -335,7 +336,7 @@ app.post('/api/rooms/:codigo/finalizar', exigirAnfitrion, async (req, res) => {
   try {
     const archivada = await archivarYBorrarSala(codigo, 'finalizada_por_host');
     await finalizarSalaEnVivo(codigo);
-    almacen.eliminar(codigo);
+    await almacen.eliminar(codigo);
     for (const [id, s] of solicitudes) {
       if (s.room === codigo) solicitudes.delete(id);
     }
@@ -389,14 +390,14 @@ async function mantenimiento() {
   try {
     const expiradas = await expirarSalasViejas(4);
     for (const codigo of expiradas) {
-      await salas.deleteRoom(codigo).catch(() => {});
-      almacen.eliminar(codigo);
+      await finalizarSalaEnVivo(codigo).catch(() => {});
+      await almacen.eliminar(codigo);
       for (const [id, s] of solicitudes) {
         if (s.room === codigo) solicitudes.delete(id);
       }
       await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'SALA_EXPIRADA_4H' });
     }
-    almacen.limpiarExpiradas(4 * 60 * 60 * 1000);
+    await almacen.limpiarExpiradas(4 * 60 * 60 * 1000);
     await limpiarSesionesAdminExpiradas();
   } catch (err) {
     console.error('[mantenimiento]', err.message);

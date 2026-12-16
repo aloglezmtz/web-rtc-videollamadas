@@ -1,49 +1,61 @@
-const fs = require('fs');
-const path = require('path');
+const { pool } = require('./lib/secureDb');
 
-const DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
-const ARCHIVO = path.join(DIR, 'salas.json');
-
-let salas = {};
-try {
-  salas = JSON.parse(fs.readFileSync(ARCHIVO, 'utf8'));
-} catch (err) {
-  salas = {};
+async function obtener(codigo) {
+  const [rows] = await pool.execute(
+    `SELECT nombre, password_hash, host_hash, sala_espera, creada
+       FROM salas_metadatos WHERE codigo_sala = ?`,
+    [codigo]
+  );
+  if (!rows.length) return null;
+  const r = rows[0];
+  return {
+    nombre: r.nombre,
+    passwordHash: r.password_hash,
+    hostHash: r.host_hash,
+    salaEspera: !!r.sala_espera,
+    creada: Number(r.creada)
+  };
 }
 
-function guardar() {
-  fs.mkdirSync(DIR, { recursive: true });
-  const temporal = ARCHIVO + '.tmp';
-  fs.writeFileSync(temporal, JSON.stringify(salas, null, 2));
-  fs.renameSync(temporal, ARCHIVO);
+async function crear(codigo, datos) {
+  await pool.execute(
+    `INSERT INTO salas_metadatos
+       (codigo_sala, nombre, password_hash, host_hash, sala_espera, creada)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE
+       nombre = VALUES(nombre),
+       password_hash = VALUES(password_hash),
+       host_hash = VALUES(host_hash),
+       sala_espera = VALUES(sala_espera),
+       creada = VALUES(creada)`,
+    [
+      codigo,
+      datos.nombre || '',
+      datos.passwordHash || null,
+      datos.hostHash,
+      datos.salaEspera ? 1 : 0,
+      datos.creada || Date.now()
+    ]
+  );
 }
 
-function obtener(codigo) {
-  return salas[codigo] || null;
+async function eliminar(codigo) {
+  const [r] = await pool.execute(
+    'DELETE FROM salas_metadatos WHERE codigo_sala = ?',
+    [codigo]
+  );
+  return r.affectedRows > 0;
 }
 
-function crear(codigo, datos) {
-  salas[codigo] = datos;
-  guardar();
-}
-
-function eliminar(codigo) {
-  if (!salas[codigo]) return false;
-  delete salas[codigo];
-  guardar();
-  return true;
-}
-
-function limpiarExpiradas(maxMs) {
+async function limpiarExpiradas(maxMs) {
   const limite = Date.now() - maxMs;
-  const quitadas = Object.keys(salas).filter((c) => (salas[c].creada || 0) < limite);
-  if (quitadas.length) {
-    quitadas.forEach((c) => delete salas[c]);
-    guardar();
-  }
-  return quitadas;
+  const [rows] = await pool.execute(
+    'SELECT codigo_sala FROM salas_metadatos WHERE creada < ?',
+    [limite]
+  );
+  if (!rows.length) return [];
+  await pool.execute('DELETE FROM salas_metadatos WHERE creada < ?', [limite]);
+  return rows.map((r) => r.codigo_sala);
 }
 
-module.exports = { obtener, crear, eliminar, 
-                  limpiarExpiradas };
-
+module.exports = { obtener, crear, eliminar, limpiarExpiradas };

@@ -697,6 +697,7 @@
     let toastTimer;
     function mostrarAviso(texto) {
       const t = document.getElementById('toast');
+      if (!t) return;
       t.textContent = texto;
       t.classList.add('visible');
       clearTimeout(toastTimer);
@@ -728,6 +729,7 @@
     let previewStream;
     let salaConEspera = false;
     let ws = null;
+    let saliendo = false;
     let pcPub = null;
     let pcSub = null;
     let pubSessionId = null;
@@ -898,7 +900,7 @@
       });
     }
 
-    function pedirMedios(camId, micId) {
+    function pedirMedios(camId, micId, solo) {
       const audio = { echoCancellation: true, noiseSuppression: true };
       if (micId) audio.deviceId = { exact: micId };
       const video = {
@@ -907,7 +909,10 @@
         frameRate: { ideal: 24, max: 24 }
       };
       if (camId) video.deviceId = { exact: camId };
-      return navigator.mediaDevices.getUserMedia({ video, audio });
+      return navigator.mediaDevices.getUserMedia({
+        video: solo === 'audio' ? false : video,
+        audio: solo === 'video' ? false : audio
+      });
     }
 
     async function init() {
@@ -1361,6 +1366,19 @@
       salirConMotivo(5);
     }
   };
+
+  ws.onclose = (ev) => {
+    if (saliendo || ev.code === 4004 || ev.code === 4005) return;
+    clearInterval(monitorId);
+    pcPub?.close();
+    streamLocal?.getTracks().forEach((t) => t.stop());
+    streamPantalla?.getTracks().forEach((t) => t.stop());
+    const banner = document.getElementById('bannerRed');
+    banner.querySelector('.txt').textContent = ev.code === 4001
+      ? 'Tu pase de entrada expiró. Recarga la página para volver a entrar.'
+      : 'Se perdió la conexión con la sala. Recarga la página para volver a entrar.';
+    banner.hidden = false;
+  };
 }
 
 const cajaEntrada = document.getElementById('cajaEntrada');
@@ -1732,6 +1750,8 @@ document.getElementById('btnFinalizar').addEventListener('click', () => {
 });
 
 function salirConMotivo(motivo) {
+  saliendo = true;
+  if (grabador && grabador.state !== 'inactive') grabador.stop();
   clearInterval(monitorId);
   clearInterval(relojId);
   clearInterval(esperaAnfitrionId);
@@ -1745,10 +1765,175 @@ function salirConMotivo(motivo) {
 
 document.getElementById('btnSalir').addEventListener('click', () => salirConMotivo(0));
 window.addEventListener('beforeunload', () => {
+  saliendo = true;
   pcPub?.close();
   ws?.close();
 });
 window.addEventListener('resize', () => { if (yo) sincronizarSuscripciones(); });
+
+// --- 1. MENÚS DE DISPOSITIVOS EN LLAMADA ---
+const menuMic = document.getElementById('menuMic');
+const menuCamara = document.getElementById('menuCamara');
+
+async function abrirMenuDispositivos(menu, kind) {
+  const estabaAbierto = menu.classList.contains('abierto');
+  menuMic.classList.remove('abierto');
+  menuCamara.classList.remove('abierto');
+  if (estabaAbierto) return;
+
+  const lista = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === kind);
+  const trackActual = kind === 'audioinput' ? streamLocal?.getAudioTracks()[0] : streamLocal?.getVideoTracks()[0];
+  const idActual = trackActual?.getSettings().deviceId;
+
+  menu.innerHTML = '';
+  lista.forEach((d, i) => {
+    const btn = document.createElement('button');
+    btn.textContent = d.label || `Dispositivo ${i + 1}`;
+    if (d.deviceId === idActual) btn.classList.add('actual');
+    btn.addEventListener('click', async () => {
+      menu.classList.remove('abierto');
+      try {
+        const nuevoStream = await pedirMedios(
+          kind === 'videoinput' ? d.deviceId : undefined,
+          kind === 'audioinput' ? d.deviceId : undefined,
+          kind === 'audioinput' ? 'audio' : 'video'
+        );
+        const nuevoTrack = kind === 'audioinput' ? nuevoStream.getAudioTracks()[0] : nuevoStream.getVideoTracks()[0];
+        nuevoStream.getTracks().forEach(t => { if (t !== nuevoTrack) t.stop(); });
+
+        if (kind === 'audioinput') {
+          nuevoTrack.enabled = micActivo;
+          streamLocal.getAudioTracks().forEach(t => { streamLocal.removeTrack(t); t.stop(); });
+          streamLocal.addTrack(nuevoTrack);
+          await transceiversPub.microphone?.sender.replaceTrack(nuevoTrack);
+        } else {
+          nuevoTrack.enabled = camActiva;
+          nuevoTrack.contentHint = 'motion';
+          streamLocal.getVideoTracks().forEach(t => { streamLocal.removeTrack(t); t.stop(); });
+          streamLocal.addTrack(nuevoTrack);
+          await transceiversPub.camera?.sender.replaceTrack(nuevoTrack);
+          const tileLocal = document.getElementById(`tile-${yo.identity}`);
+          if (tileLocal) tileLocal.querySelector('video').srcObject = new MediaStream([nuevoTrack]);
+        }
+        mostrarAviso('Dispositivo actualizado');
+      } catch (err) {
+        mostrarAviso('Error al cambiar dispositivo: ' + err.message);
+      }
+    });
+    menu.appendChild(btn);
+  });
+  menu.classList.add('abierto');
+}
+
+document.getElementById('btnMicMenu').addEventListener('click', (e) => {
+  e.stopPropagation();
+  abrirMenuDispositivos(menuMic, 'audioinput');
+});
+document.getElementById('btnCamaraMenu').addEventListener('click', (e) => {
+  e.stopPropagation();
+  abrirMenuDispositivos(menuCamara, 'videoinput');
+});
+document.addEventListener('click', () => {
+  menuMic.classList.remove('abierto');
+  menuCamara.classList.remove('abierto');
+});
+
+// --- 2. EMOJIS EN EL CHAT ---
+const emojisChat = document.getElementById('emojisChat');
+['😀','😂','🥰','😎','🤔','👍','👏','🙌','🔥','❤️','🎉','✅'].forEach((em) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = em;
+  b.addEventListener('click', () => {
+    chatInput.value += em;
+    chatInput.focus();
+  });
+  emojisChat.appendChild(b);
+});
+document.getElementById('btnEmojiChat').addEventListener('click', () => {
+  emojisChat.classList.toggle('abierto');
+});
+
+// --- 3. GRABACIÓN LOCAL (ANFITRIÓN) ---
+const btnGrabar = document.getElementById('btnGrabar');
+const badgeGrabando = document.getElementById('badgeGrabando');
+let grabador = null;
+let fragmentosGrabacion = [];
+let inicioGrabacion = 0;
+
+btnGrabar.addEventListener('click', async () => {
+  if (!grabador || grabador.state === 'inactive') {
+    try {
+      const pantallaRec = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+      const ctxAudio = new AudioContext();
+      const destino = ctxAudio.createMediaStreamDestination();
+      await ctxAudio.resume().catch(() => {});
+
+      if (streamLocal?.getAudioTracks().length) {
+        ctxAudio.createMediaStreamSource(new MediaStream(streamLocal.getAudioTracks())).connect(destino);
+      }
+      if (pantallaRec.getAudioTracks().length) {
+        ctxAudio.createMediaStreamSource(new MediaStream(pantallaRec.getAudioTracks())).connect(destino);
+      }
+
+      const streamCombinado = new MediaStream([
+        ...pantallaRec.getVideoTracks(),
+        ...destino.stream.getAudioTracks()
+      ]);
+
+      fragmentosGrabacion = [];
+      const tipoGrabacion = ['video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+      grabador = new MediaRecorder(streamCombinado, tipoGrabacion ? { mimeType: tipoGrabacion } : undefined);
+      grabador.ondataavailable = (e) => { if (e.data.size > 0) fragmentosGrabacion.push(e.data); };
+
+      grabador.onstop = async () => {
+        pantallaRec.getTracks().forEach(t => t.stop());
+        ctxAudio.close().catch(() => {});
+        btnGrabar.classList.remove('grabando');
+        badgeGrabando.classList.remove('visible');
+        cambiarIcono(btnGrabar, 'i-rec', 'Grabar reunión');
+
+        const duracionSegundos = Math.max(1, Math.round((Date.now() - inicioGrabacion) / 1000));
+        const archivo = `reunion-${roomId}-${Date.now()}.webm`;
+        const blob = new Blob(fragmentosGrabacion, { type: 'video/webm' });
+
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = archivo;
+        a.click();
+        URL.revokeObjectURL(url);
+
+        try {
+          await apiJson(`/api/rooms/${roomId}/grabacion-local`, 'POST', {
+            hostKey: leerHostKey(),
+            archivo,
+            duracionSegundos
+          });
+          mostrarAviso('Grabación guardada y registrada');
+        } catch (err) {
+          mostrarAviso('Video descargado, pero no se registró en BD: ' + err.message);
+        }
+      };
+
+      pantallaRec.getVideoTracks()[0].onended = () => {
+        if (grabador && grabador.state !== 'inactive') grabador.stop();
+      };
+
+      inicioGrabacion = Date.now();
+      grabador.start(1000);
+      btnGrabar.classList.add('grabando');
+      badgeGrabando.classList.add('visible');
+      cambiarIcono(btnGrabar, 'i-stop', 'Detener grabación');
+      mostrarAviso('Grabación iniciada');
+    } catch (err) {
+      if (err.name !== 'NotAllowedError') mostrarAviso('No se pudo iniciar la grabación: ' + err.message);
+    }
+  } else {
+    grabador.stop();
+  }
+});
+
 
 cargarInfo().then((ok) => { if (ok) init(); });
 
