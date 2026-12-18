@@ -31,6 +31,7 @@ const {
   expirarSalasViejas,
   validarHostKeySala,
   registrarGrabacionLocal,
+  registrarGrabacionNube,
   limpiarSesionesAdminExpiradas
 } = require('./lib/secureDb');
 
@@ -372,6 +373,68 @@ app.post('/api/rooms/:codigo/grabacion-local', async (req, res) => {
     res.status(500).json({ error: 'No se pudo registrar la grabación' });
   }
 });
+
+const R2_ACTIVO = ['R2_ENDPOINT', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY', 'R2_BUCKET'].every((k) => process.env[k]);
+const MAX_GRABACION_BYTES = (Number(process.env.R2_MAX_MB) || 100) * 1024 * 1024;
+let clienteR2 = null;
+
+async function subirObjetoR2(clave, cuerpo, tamano) {
+  const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
+  if (!clienteR2) {
+    clienteR2 = new S3Client({
+      region: 'auto',
+      endpoint: process.env.R2_ENDPOINT,
+      credentials: {
+        accessKeyId: process.env.R2_ACCESS_KEY_ID,
+        secretAccessKey: process.env.R2_SECRET_ACCESS_KEY
+      },
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+      responseChecksumValidation: 'WHEN_REQUIRED'
+    });
+  }
+  await clienteR2.send(new PutObjectCommand({
+    Bucket: process.env.R2_BUCKET,
+    Key: clave,
+    Body: cuerpo,
+    ContentLength: tamano,
+    ContentType: 'video/webm'
+  }));
+}
+
+app.get('/api/grabaciones/config', (req, res) => {
+  res.json({ nube: R2_ACTIVO, maxBytes: MAX_GRABACION_BYTES });
+});
+
+app.post('/api/rooms/:codigo/grabacion-subir', asincrono(async (req, res) => {
+  const codigo = req.params.codigo;
+  const rechazar = (status, error) => {
+    res.set('Connection', 'close');
+    return res.status(status).json({ error });
+  };
+  if (!R2_ACTIVO) return rechazar(501, 'El almacenamiento en la nube no está configurado');
+
+  const hostKey = String(req.headers['x-host-key'] || '');
+  const archivo = String(req.query.archivo || '');
+  if (!FORMATO_SALA.test(codigo) || !(await validarHostKeySala(codigo, hostKey))) {
+    await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'ACCESO_HOST_DENEGADO', detalle: { ruta: 'grabacion-subir' }, ipOrigen: req.ip });
+    return rechazar(403, 'No eres el anfitrión de esta sala');
+  }
+  if (!/^[\w.-]{1,150}$/.test(archivo)) return rechazar(400, 'Nombre de archivo inválido');
+
+  const tamano = Number(req.headers['content-length']);
+  if (!Number.isFinite(tamano) || tamano <= 0) return rechazar(411, 'Falta el tamaño de la grabación');
+  if (tamano > MAX_GRABACION_BYTES) return rechazar(413, 'La grabación excede el tamaño permitido');
+
+  const clave = `grabaciones/${codigo}/${archivo}`;
+  await subirObjetoR2(clave, req, tamano);
+  await registrarGrabacionNube({
+    codigo,
+    ubicacion: `r2://${process.env.R2_BUCKET}/${clave}`,
+    duracionSegundos: req.query.duracionSegundos
+  });
+  await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'GRABACION_NUBE_COMPLETADA', detalle: { archivo, bytes: tamano }, ipOrigen: req.ip });
+  res.json({ ok: true });
+}));
 
 app.get('/:codigo', (req, res, next) => {
   if (!FORMATO_SALA.test(req.params.codigo)) return next();

@@ -229,11 +229,15 @@
       }
       #videos.con-pantalla .tile { grid-column: 2; height: 100%; aspect-ratio: auto; }
       #videos.con-pantalla .tile-pantalla { grid-column: 1; grid-row: 1 / span 4; }
+      #videos.con-pantalla .tile.fijado { grid-column: 1; grid-row: 1 / span 4; }
+      #videos.hay-fijado .tile-pantalla:not(.fijado) { grid-column: 2; grid-row: auto; }
     }
 
     @media (max-width: 799px) {
       #videos.con-pantalla { grid-template-columns: 1fr 1fr; align-content: start; }
       #videos.con-pantalla .tile-pantalla { grid-column: 1 / -1; max-height: 52dvh; }
+      #videos.con-pantalla .tile.fijado { grid-column: 1 / -1; max-height: 52dvh; }
+      #videos.hay-fijado .tile-pantalla:not(.fijado) { grid-column: auto; max-height: none; }
     }
 
     #capaEmojis { position: fixed; inset: 0; pointer-events: none; z-index: 15; overflow: hidden; }
@@ -530,6 +534,35 @@
     .tile[data-q="lost"] .senal i:nth-child(1) { background: var(--peligro); }
     .tile[data-q="lost"] .senal { animation: parpadeo 1s infinite; }
 
+    .tile .tile-acciones {
+      position: absolute;
+      top: 10px;
+      right: 46px;
+      display: flex;
+      gap: 6px;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    .tile:hover .tile-acciones, .tile:focus-within .tile-acciones { opacity: 1; }
+    @media (hover: none) { .tile .tile-acciones { opacity: 0.85; } }
+    .tile .tile-acciones button {
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 0;
+      border-radius: 50%;
+      background: rgba(32, 33, 36, 0.7);
+      color: #fff;
+      cursor: pointer;
+    }
+    .tile .tile-acciones button:hover { background: rgba(32, 33, 36, 0.95); }
+    .tile .tile-acciones .ic { width: 16px; height: 16px; }
+    .tile.fijado .btn-fijar { color: var(--acento); }
+    .tile:fullscreen { border-radius: 0; border: 0; }
+
     .salida { margin: auto; padding: 24px; text-align: center; }
     .salida h2 { font-weight: 500; }
     .salida a { margin: 0 10px; color: var(--acento); }
@@ -574,6 +607,8 @@
     <symbol id="i-pantalla" viewBox="0 0 24 24"><path d="M21 3H3c-1.11 0-2 .89-2 2v14c0 1.1.89 2 2 2h18c1.1 0 2-.9 2-2V5c0-1.11-.9-2-2-2zm0 16.02H3V4.98h18v14.04zM10 12H8l4-4 4 4h-2v4h-4v-4z"/></symbol>
     <symbol id="i-rec" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8z"/><circle cx="12" cy="12" r="5"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><path d="M6 6h12v12H6z"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24"><path d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z"/></symbol>
+    <symbol id="i-fullscreen" viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></symbol>
     <symbol id="i-mano" viewBox="0 0 24 24"><path d="M23 5.5V20c0 2.2-1.8 4-4 4h-7.3c-1.08 0-2.1-.43-2.85-1.19L1 14.83s1.26-1.23 1.3-1.25c.22-.19.49-.29.79-.29.22 0 .42.06.6.16.04.01 4.31 2.46 4.31 2.46V4c0-.83.67-1.5 1.5-1.5S11 3.17 11 4v7h1V1.5c0-.83.67-1.5 1.5-1.5S15 .67 15 1.5V11h1V2.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5V11h1V5.5c0-.83.67-1.5 1.5-1.5s1.5.67 1.5 1.5z"/></symbol>
     <symbol id="i-mood" viewBox="0 0 24 24"><path d="M11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12S17.52 2 11.99 2zM12 20c-4.42 0-8-3.58-8-8s3.58-8 8-8 8 3.58 8 8-3.58 8-8 8zm3.5-9c.83 0 1.5-.67 1.5-1.5S16.33 8 15.5 8 14 8.67 14 9.5s.67 1.5 1.5 1.5zm-7 0c.83 0 1.5-.67 1.5-1.5S9.33 8 8.5 8 7 8.67 7 9.5 7.67 11 8.5 11zm3.5 6.5c2.33 0 4.31-1.46 5.11-3.5H6.89c.8 2.04 2.78 3.5 5.11 3.5z"/></symbol>
     <symbol id="i-personas" viewBox="0 0 24 24"><path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z"/></symbol>
@@ -755,6 +790,21 @@
     let statsPrev = {};
     let ciclosMalos = 0;
     let ciclosBuenos = 0;
+    let paquetesPrev = {};
+    let ctxAudioApp = null;
+    const monitoresVoz = new Map();
+    let vozId = null;
+    let clonVoz = null;
+    let ultimoAvisoMudo = 0;
+    const UMBRAL_VOZ = 0.02;
+    let fijadoId = null;
+    let reiniciandoIce = false;
+    let reconstruyendoSfu = false;
+    let intentosSfu = 0;
+    let reconectando = false;
+    let pingId = null;
+    let ultimoPong = 0;
+    let credencialesSala = { nombre: '', password: '' };
     const participantes = new Map(); // identity -> datos + streams + subs mids
 
     const lobby = document.getElementById('lobby');
@@ -780,11 +830,222 @@
     }
 
     function vigilarPc(pc, etiqueta) {
-      pc.addEventListener('connectionstatechange', () => console.log(`[${etiqueta}] connectionState=${pc.connectionState}`));
-      pc.addEventListener('iceconnectionstatechange', () => console.log(`[${etiqueta}] iceConnectionState=${pc.iceConnectionState}`));
+      let temporizadorIce = null;
+      pc.addEventListener('connectionstatechange', () => {
+        console.log(`[${etiqueta}] connectionState=${pc.connectionState}`);
+        if (pc !== pcPub) return;
+        if (pc.connectionState === 'connected') marcarCalidadLocal('excellent');
+        else if (['disconnected', 'failed'].includes(pc.connectionState)) marcarCalidadLocal('lost');
+      });
+      pc.addEventListener('iceconnectionstatechange', () => {
+        console.log(`[${etiqueta}] iceConnectionState=${pc.iceConnectionState}`);
+        clearTimeout(temporizadorIce);
+        if (pc.iceConnectionState === 'failed') {
+          reiniciarIce(pc);
+        } else if (pc.iceConnectionState === 'disconnected') {
+          temporizadorIce = setTimeout(() => {
+            if (pc.iceConnectionState === 'disconnected') reiniciarIce(pc);
+          }, 4000);
+        }
+      });
       pc.addEventListener('icegatheringstatechange', () => console.log(`[${etiqueta}] iceGatheringState=${pc.iceGatheringState}`));
       pc.addEventListener('signalingstatechange', () => console.log(`[${etiqueta}] signalingState=${pc.signalingState}`));
       pc.addEventListener('icecandidateerror', (ev) => console.warn(`[${etiqueta}] icecandidateerror`, ev.errorCode, ev.errorText, ev.url));
+    }
+
+    const ordenCalidad = ['excellent', 'good', 'poor', 'lost'];
+    const sonidos = {
+      entra: [{ f: 660, d: 0.14 }, { f: 880, d: 0.2 }],
+      chat: [{ f: 784, d: 0.14 }],
+      espera: [{ f: 523, d: 0.14 }, { f: 659, d: 0.14 }, { f: 784, d: 0.22 }]
+    };
+
+    function obtenerCtxAudio() {
+      if (!ctxAudioApp) ctxAudioApp = new (window.AudioContext || window.webkitAudioContext)();
+      if (ctxAudioApp.state === 'suspended') ctxAudioApp.resume().catch(() => {});
+      return ctxAudioApp;
+    }
+
+    function reproducirTono(notas, volumen = 0.06) {
+      try {
+        const ctx = obtenerCtxAudio();
+        let t = ctx.currentTime;
+        notas.forEach(({ f, d }) => {
+          const osc = ctx.createOscillator();
+          const ganancia = ctx.createGain();
+          osc.type = 'sine';
+          osc.frequency.value = f;
+          ganancia.gain.setValueAtTime(0.0001, t);
+          ganancia.gain.exponentialRampToValueAtTime(volumen, t + 0.02);
+          ganancia.gain.exponentialRampToValueAtTime(0.0001, t + d);
+          osc.connect(ganancia);
+          ganancia.connect(ctx.destination);
+          osc.start(t);
+          osc.stop(t + d + 0.02);
+          t += d * 0.8;
+        });
+      } catch {}
+    }
+
+    function monitorearAudio(clave, track) {
+      detenerMonitorAudio(clave);
+      try {
+        const ctx = obtenerCtxAudio();
+        const fuente = ctx.createMediaStreamSource(new MediaStream([track]));
+        const analizador = ctx.createAnalyser();
+        analizador.fftSize = 512;
+        fuente.connect(analizador);
+        monitoresVoz.set(clave, {
+          fuente,
+          analizador,
+          datos: new Float32Array(analizador.fftSize),
+          ultimaVoz: -1e9,
+          vozDesde: 0
+        });
+        if (!vozId) vozId = setInterval(medirVoz, 100);
+      } catch (err) {
+        console.warn('[voz] no se pudo monitorear', clave, err.message);
+      }
+    }
+
+    function detenerMonitorAudio(clave) {
+      const m = monitoresVoz.get(clave);
+      if (!m) return;
+      try { m.fuente.disconnect(); } catch {}
+      monitoresVoz.delete(clave);
+      const identidad = clave === 'local' ? yo?.identity : clave;
+      if (identidad) document.getElementById(`tile-${identidad}`)?.classList.remove('hablando');
+      if (!monitoresVoz.size && vozId) {
+        clearInterval(vozId);
+        vozId = null;
+      }
+    }
+
+    function medirVoz() {
+      const ahora = performance.now();
+      monitoresVoz.forEach((m, clave) => {
+        m.analizador.getFloatTimeDomainData(m.datos);
+        let suma = 0;
+        for (let i = 0; i < m.datos.length; i++) suma += m.datos[i] * m.datos[i];
+        const rms = Math.sqrt(suma / m.datos.length);
+        if (rms > UMBRAL_VOZ) {
+          m.ultimaVoz = ahora;
+          if (!m.vozDesde) m.vozDesde = ahora;
+        } else if (ahora - m.ultimaVoz > 800) {
+          m.vozDesde = 0;
+        }
+        const hablando = ahora - m.ultimaVoz < 300;
+        const local = clave === 'local';
+        const identidad = local ? yo?.identity : clave;
+        const tile = identidad ? document.getElementById(`tile-${identidad}`) : null;
+        if (tile) tile.classList.toggle('hablando', hablando && (!local || micActivo));
+        if (local && !micActivo && m.vozDesde && ahora - m.vozDesde > 1500 && ahora - ultimoAvisoMudo > 15000) {
+          ultimoAvisoMudo = ahora;
+          m.vozDesde = 0;
+          mostrarAviso('¿Estás hablando? Tu micrófono está silenciado');
+        }
+      });
+    }
+
+    function iniciarMonitorMicLocal() {
+      detenerMonitorAudio('local');
+      clonVoz?.stop();
+      clonVoz = null;
+      const track = streamLocal?.getAudioTracks()[0];
+      if (!track) return;
+      clonVoz = track.clone();
+      clonVoz.enabled = true;
+      monitorearAudio('local', clonVoz);
+    }
+
+    function clasificarCalidad(perdida, rttSeg, jitterMs = 0) {
+      let nivel = 0;
+      if (perdida >= 0.02 || rttSeg >= 0.15 || jitterMs >= 30) nivel = 1;
+      if (perdida >= 0.06 || rttSeg >= 0.3 || jitterMs >= 80) nivel = 2;
+      if (perdida >= 0.25 || rttSeg >= 1) nivel = 3;
+      return ordenCalidad[nivel];
+    }
+
+    function peorCalidad(a, b) {
+      return ordenCalidad[Math.max(ordenCalidad.indexOf(a), ordenCalidad.indexOf(b))];
+    }
+
+    function marcarCalidadLocal(q) {
+      const tile = yo ? document.getElementById(`tile-${yo.identity}`) : null;
+      if (tile) tile.dataset.q = q;
+    }
+
+    function entradasLocales() {
+      const entradas = [];
+      const micTrack = streamLocal?.getAudioTracks()[0];
+      const camTrack = streamLocal?.getVideoTracks()[0];
+      const pantallaTrack = pantallaActiva ? streamPantalla?.getVideoTracks()[0] : null;
+      if (micTrack) entradas.push({ trackName: 'microphone', track: micTrack });
+      if (camTrack) entradas.push({ trackName: 'camera', track: camTrack, maxBitrate: perfilesCam[nivelCam].maxBitrate });
+      if (pantallaTrack) entradas.push({ trackName: 'screen', track: pantallaTrack, maxBitrate: 1_500_000 });
+      return entradas;
+    }
+
+    function reiniciarIce(pc) {
+      if (reiniciandoIce || reconstruyendoSfu || reconectando || saliendo || pc !== pcPub) return;
+      reiniciandoIce = true;
+      marcarCalidadLocal('lost');
+      encolarPub(async () => {
+        if (pc !== pcPub || pc.signalingState === 'closed') return;
+        console.log('[ICE restart] iniciando', estadoPc(pc));
+        pc.restartIce();
+        const offer = await pc.createOffer({ iceRestart: true });
+        await pc.setLocalDescription(offer);
+        await esperarIceGathering(pc);
+        const res = await apiJson(`/api/rooms/sfu/sessions/${pubSessionId}/renegotiate`, 'PUT', {
+          sessionDescription: { type: offer.type, sdp: pc.localDescription.sdp }
+        });
+        if (!res.sessionDescription || res.sessionDescription.type !== 'answer') {
+          throw new Error('Cloudflare no devolvió una respuesta SDP para el reinicio de ICE');
+        }
+        await pc.setRemoteDescription(res.sessionDescription);
+        if (!(await esperarConexion(pc, 10000))) throw new Error('La conexión no se recuperó tras reiniciar ICE');
+        console.log('[ICE restart] conexión recuperada', estadoPc(pc));
+      }).catch((err) => {
+        console.warn('[ICE restart] falló:', err.message);
+        return reconstruirSfu('ice-restart-fallido');
+      }).finally(() => {
+        reiniciandoIce = false;
+      });
+    }
+
+    async function reconstruirSfu(motivo) {
+      if (reconstruyendoSfu || reconectando || saliendo) return;
+      reconstruyendoSfu = true;
+      console.log('[SFU] reconstruyendo sesión:', motivo);
+      marcarCalidadLocal('lost');
+      try {
+        await encolarPub(async () => {
+          const anterior = pcPub;
+          pcPub = null;
+          pcSub = null;
+          anterior?.close();
+          Object.keys(transceiversPub).forEach((k) => { delete transceiversPub[k]; });
+          participantes.forEach((p) => { p.suscripciones = {}; p.mids = {}; });
+          reintentosSub = 0;
+          await prepararSfu();
+          const entradas = entradasLocales();
+          if (entradas.length) await publicarPistas(entradas);
+        });
+        await sincronizarSuscripciones();
+        intentosSfu = 0;
+        document.getElementById('bannerRed').hidden = true;
+        console.log('[SFU] sesión reconstruida', pubSessionId);
+      } catch (err) {
+        intentosSfu++;
+        console.error(`[SFU] reconstrucción ${intentosSfu} falló:`, err.message);
+        if (!saliendo) {
+          if (intentosSfu < 6) setTimeout(() => reconstruirSfu('reintento'), 5000);
+          else mostrarBannerRed('Se perdió la conexión de audio y video. Recarga la página para volver a entrar.');
+        }
+      } finally {
+        reconstruyendoSfu = false;
+      }
     }
 
     async function aplicarPerfilCam() {
@@ -860,6 +1121,33 @@
         }
       });
 
+      let perdidaLocal = 0;
+      reporte.forEach((r) => {
+        if (r.type === 'remote-inbound-rtp') perdidaLocal = Math.max(perdidaLocal, r.fractionLost || 0);
+      });
+      marcarCalidadLocal(clasificarCalidad(perdidaLocal, par ? par.currentRoundTripTime || 0 : 0));
+
+      const calidadRemota = {};
+      reporte.forEach((r) => {
+        if (r.type !== 'inbound-rtp' || r.mid === undefined) return;
+        const dueño = [...participantes.values()].find((p) => p.mids[r.mid]);
+        if (!dueño) return;
+        const prev = paquetesPrev[r.id];
+        const recibidos = r.packetsReceived || 0;
+        const perdidos = r.packetsLost || 0;
+        paquetesPrev[r.id] = { recibidos, perdidos };
+        if (!prev) return;
+        const dRecibidos = recibidos - prev.recibidos;
+        const dPerdidos = Math.max(0, perdidos - prev.perdidos);
+        if (dRecibidos + dPerdidos <= 0) return;
+        const q = clasificarCalidad(dPerdidos / (dRecibidos + dPerdidos), 0, (r.jitter || 0) * 1000);
+        calidadRemota[dueño.identity] = peorCalidad(calidadRemota[dueño.identity], q);
+      });
+      Object.entries(calidadRemota).forEach(([identidad, q]) => {
+        const tile = document.getElementById(`tile-${identidad}`);
+        if (tile) tile.dataset.q = q;
+      });
+
       if (!hayCam) return;
       const mala = limiteCam === 'bandwidth' || perdidaCam > 0.08;
       const buena = limiteCam === 'none' && perdidaCam < 0.02;
@@ -879,6 +1167,7 @@
     function iniciarMonitorCalidad() {
       if (monitorId) clearInterval(monitorId);
       statsPrev = {};
+      paquetesPrev = {};
       monitorId = setInterval(muestrearStats, 5000);
     }
 
@@ -986,7 +1275,8 @@
       videosGrid.dataset.total = total;
       document.getElementById('contador').textContent = `(${total})`;
       document.getElementById('badgePersonas').textContent = total;
-      videosGrid.classList.toggle('con-pantalla', document.querySelectorAll('.tile-pantalla').length > 0);
+      videosGrid.classList.toggle('con-pantalla', document.querySelectorAll('.tile-pantalla, .tile.fijado').length > 0);
+      videosGrid.classList.toggle('hay-fijado', !!document.querySelector('.tile.fijado'));
     }
 
     function obtenerTile(clave, nombre, opciones = {}) {
@@ -999,7 +1289,7 @@
         if (!opciones.pantalla) tile.dataset.q = 'excellent';
         if (opciones.espejo) tile.classList.add('espejo');
         if (opciones.pantalla) tile.classList.add('tile-pantalla');
-        tile.innerHTML = '<video autoplay playsinline></video><div class="inicial"><span></span></div><div class="mano-badge" title="Mano levantada"><svg class="ic"><use href="#i-mano"/></svg></div><div class="nombre"></div><div class="estado"></div>' + (opciones.pantalla ? '' : '<div class="senal"><i></i><i></i><i></i></div>');
+        tile.innerHTML = '<video autoplay playsinline></video><div class="inicial"><span></span></div><div class="mano-badge" title="Mano levantada"><svg class="ic"><use href="#i-mano"/></svg></div><div class="nombre"></div><div class="estado"></div><div class="tile-acciones">' + (opciones.pantalla ? '' : '<button type="button" class="btn-fijar" title="Fijar" aria-label="Fijar"><svg class="ic"><use href="#i-pin"/></svg></button>') + '<button type="button" class="btn-pantalla-completa" title="Pantalla completa" aria-label="Pantalla completa"><svg class="ic"><use href="#i-fullscreen"/></svg></button></div>' + (opciones.pantalla ? '' : '<div class="senal"><i></i><i></i><i></i></div>');
         tile.querySelector('video').muted = !!opciones.local;
         tile.querySelector('.nombre').textContent = nombre;
         tile.querySelector('.inicial span').textContent = iniciales(base);
@@ -1014,8 +1304,45 @@
     function quitarTile(clave) {
       const tile = document.getElementById(`tile-${clave}`);
       if (tile) tile.remove();
+      if (`tile-${clave}` === fijadoId) fijadoId = null;
       actualizarContador();
     }
+
+    function alternarFijado(tile) {
+      const nuevo = tile.id !== fijadoId;
+      document.querySelectorAll('.tile.fijado').forEach((t) => t.classList.remove('fijado'));
+      fijadoId = null;
+      if (nuevo) {
+        tile.classList.add('fijado');
+        fijadoId = tile.id;
+      }
+      actualizarContador();
+    }
+
+    function alternarPantallaCompleta(tile) {
+      if (document.fullscreenElement) {
+        document.exitFullscreen().catch(() => {});
+        return;
+      }
+      if (tile.requestFullscreen) tile.requestFullscreen().catch(() => {});
+      else tile.querySelector('video').webkitEnterFullscreen?.();
+    }
+
+    videosGrid.addEventListener('click', (ev) => {
+      const boton = ev.target.closest('.tile-acciones button');
+      if (!boton) return;
+      const tile = boton.closest('.tile');
+      if (boton.classList.contains('btn-fijar')) alternarFijado(tile);
+      else alternarPantallaCompleta(tile);
+    });
+
+    videosGrid.addEventListener('dblclick', (ev) => {
+      if (ev.target.closest('.tile-acciones')) return;
+      const tile = ev.target.closest('.tile');
+      if (!tile) return;
+      if (tile.classList.contains('tile-pantalla')) alternarPantallaCompleta(tile);
+      else alternarFijado(tile);
+    });
 
     function pintarEstado(tile, mic, cam) {
       const estado = tile.querySelector('.estado');
@@ -1075,8 +1402,11 @@
       });
     }
 
-    async function publicarTracksLocales(entradas) {
-      return encolarPub(async () => {
+    function publicarTracksLocales(entradas) {
+      return encolarPub(() => publicarPistas(entradas));
+    }
+
+    async function publicarPistas(entradas) {
         const creados = [];
         for (const { trackName, track, maxBitrate } of entradas) {
           if (trackName === 'screen') track.contentHint = 'detail';
@@ -1132,8 +1462,7 @@
         if (ws && ws.readyState === 1) {
               ws.send(JSON.stringify({ tipo: 'tracks-publicados', sessionId: pubSessionId, tracks: publicados }));
         }
-      });
-      }
+    }
 
       async function cerrarTracksLocales(nombres) {
         return encolarPub(async () => {
@@ -1265,19 +1594,21 @@
         stream.addTrack(track);
         video.srcObject = stream;
         video.play().catch(() => {});
+        if (track.kind === 'audio') monitorearAudio(dueño.identity, track);
       }
-      async function conectarSala(ticket) {
+      async function prepararSfu() {
   const datosIce = await apiJson('/api/rooms/sfu/ice-servers');
   const iceServers = (datosIce.iceServers || []).map((srv) => {
     const urls = [].concat(srv.urls || []).filter((u) => !/:53(\?|$)/.test(u));
     return { ...srv, urls };
   }).filter((srv) => srv.urls.length);
   console.log('[ICE] servidores:', JSON.stringify(iceServers.map((x) => x.urls)));
-  pcPub = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
-  pcSub = pcPub;
-  vigilarPc(pcPub, 'pc');
+  const pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
+  pcPub = pc;
+  pcSub = pc;
+  vigilarPc(pc, 'pc');
   iniciarMonitorCalidad();
-  pcPub.ontrack = (ev) => {
+  pc.ontrack = (ev) => {
     console.log('[SFU sub] ontrack mid=', ev.transceiver.mid, ev.track.kind);
     adjuntarTrackRemoto(ev.transceiver.mid, ev.track);
   };
@@ -1286,12 +1617,102 @@
   pubSessionId = sesion.sessionId;
   subSessionId = sesion.sessionId;
   console.log('[SFU] sessionId (publica y suscribe):', pubSessionId);
+}
 
-  streamLocal = await pedirMedios(selCamara.value, selMic.value);
+function limpiarParaReconexion() {
+  clearInterval(pingId);
+  [...monitoresVoz.keys()].filter((clave) => clave !== 'local').forEach(detenerMonitorAudio);
+  participantes.clear();
+  document.querySelectorAll('.tile').forEach((t) => t.remove());
+  fijadoId = null;
+  actualizarContador();
+  Object.keys(transceiversPub).forEach((k) => { delete transceiversPub[k]; });
+  const anterior = pcPub;
+  pcPub = null;
+  pcSub = null;
+  anterior?.close();
+  colaPub = Promise.resolve();
+  reintentosSub = 0;
+  yo = null;
+}
+
+function mostrarBannerRed(texto) {
+  const banner = document.getElementById('bannerRed');
+  banner.querySelector('.txt').textContent = texto;
+  banner.hidden = false;
+}
+
+function iniciarLatidoWs() {
+  clearInterval(pingId);
+  ultimoPong = Date.now();
+  pingId = setInterval(() => {
+    if (saliendo || reconectando) return;
+    if (!ws || ws.readyState !== 1) {
+      reconectarWs();
+      return;
+    }
+    if (Date.now() - ultimoPong > 20000) {
+      try { ws.close(); } catch {}
+      reconectarWs();
+      return;
+    }
+    ws.send(JSON.stringify({ tipo: 'ping' }));
+  }, 8000);
+}
+
+async function reconectarWs() {
+  if (reconectando || saliendo) return;
+  reconectando = true;
+  clearInterval(pingId);
+  mostrarBannerRed('Reconectando...');
+  const esperas = [1000, 2000, 4000, 8000];
+  for (let intento = 0; intento < 12 && !saliendo; intento++) {
+    await new Promise((resolver) => setTimeout(resolver, esperas[Math.min(intento, esperas.length - 1)]));
+    if (saliendo) break;
+    try {
+      const datos = await apiJson('/token', 'POST', {
+        room: roomId,
+        name: credencialesSala.nombre,
+        password: credencialesSala.password,
+        hostKey: leerHostKey()
+      });
+      let acceso = datos;
+      if (datos.enEspera) {
+        mostrarBannerRed('Esperando a que el anfitrión te deje volver a entrar...');
+        acceso = await esperarAdmision(datos.solicitudId);
+        if (!acceso) {
+          reconectando = false;
+          salirConMotivo(4);
+          return;
+        }
+      }
+      await conectarSala(acceso.token, true);
+      reconectando = false;
+      return;
+    } catch (err) {
+      console.warn(`[ws] reconexión ${intento + 1} falló (${err.status || 'sin status'}):`, err.message);
+      if (err.status === 404) {
+        reconectando = false;
+        salirConMotivo(5);
+        return;
+      }
+      if (err.status === 401) break;
+    }
+  }
+  reconectando = false;
+  if (!saliendo) mostrarBannerRed('No se pudo reconectar. Recarga la página para volver a entrar.');
+}
+
+async function conectarSala(ticket, reconexion = false) {
+  if (reconexion) limpiarParaReconexion();
+  await prepararSfu();
+  if (!reconexion) streamLocal = await pedirMedios(selCamara.value, selMic.value);
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(`${proto}//${window.location.host}/ws?ticket=${encodeURIComponent(ticket)}`);
+  const socket = new WebSocket(`${proto}//${window.location.host}/ws?ticket=${encodeURIComponent(ticket)}`);
+  ws = socket;
 
-  ws.onmessage = async (ev) => {
+  socket.onmessage = async (ev) => {
+    if (ws !== socket) return;
     const msg = JSON.parse(ev.data);
     if (msg.tipo === 'bienvenida') {
       yo = msg.yo;
@@ -1299,6 +1720,11 @@
       const tileLocal = obtenerTile(yo.identity, yo.name + ' (tú)' + (yo.host ? ' - anfitrión' : ''), { local: true, espejo: true, base: yo.name });
       tileLocal.querySelector('video').srcObject = new MediaStream(streamLocal.getVideoTracks());
       pintarParticipante(yo);
+      iniciarMonitorMicLocal();
+      if (pantallaActiva && streamPantalla) {
+        const tilePantalla = obtenerTile(yo.identity + '-pantalla', 'Pantalla de ' + yo.name, { local: true, pantalla: true });
+        tilePantalla.querySelector('video').srcObject = streamPantalla;
+      }
 
       if (yo.host) {
         document.getElementById('acciones').hidden = false;
@@ -1311,20 +1737,21 @@
         pintarParticipante(p);
       });
 
-      lobby.style.display = 'none';
-      iniciarReloj();
+      if (reconexion) enviarEstado();
 
-      const entradas = [];
-      const micTrack = streamLocal.getAudioTracks()[0];
-      const camTrack = streamLocal.getVideoTracks()[0];
-      if (micTrack) entradas.push({ trackName: 'microphone', track: micTrack });
-      if (camTrack) entradas.push({ trackName: 'camera', track: camTrack, maxBitrate: perfilesCam[nivelCam].maxBitrate });
+      lobby.style.display = 'none';
+      document.getElementById('bannerRed').hidden = true;
+      if (!reconexion) iniciarReloj();
+      iniciarLatidoWs();
+
+      const entradas = entradasLocales();
       if (entradas.length) await publicarTracksLocales(entradas);
       await sincronizarSuscripciones();
     } else if (msg.tipo === 'participante-entro') {
       const p = { ...msg.participante, suscripciones: {}, mids: {} };
       participantes.set(p.identity, p);
       pintarParticipante(p);
+      reproducirTono(sonidos.entra);
     } else if (msg.tipo === 'tracks-actualizados') {
       const p = participantes.get(msg.identity);
       if (p) {
@@ -1349,6 +1776,7 @@
       }
     } else if (msg.tipo === 'participante-salio') {
       participantes.delete(msg.identity);
+      detenerMonitorAudio(msg.identity);
       quitarTile(msg.identity);
       quitarTile(msg.identity + '-pantalla');
       pintarLista();
@@ -1357,6 +1785,8 @@
       agregarMensaje(msg.name, msg.texto, false);
     } else if (msg.tipo === 'emoji') {
       lanzarEmojiFlotante(msg.emoji, msg.name);
+    } else if (msg.tipo === 'pong') {
+      ultimoPong = Date.now();
     } else if (msg.tipo === 'orden-silenciar') {
       aplicarMic(false);
       mostrarAviso('El anfitrión silenció tu micrófono');
@@ -1367,17 +1797,9 @@
     }
   };
 
-  ws.onclose = (ev) => {
-    if (saliendo || ev.code === 4004 || ev.code === 4005) return;
-    clearInterval(monitorId);
-    pcPub?.close();
-    streamLocal?.getTracks().forEach((t) => t.stop());
-    streamPantalla?.getTracks().forEach((t) => t.stop());
-    const banner = document.getElementById('bannerRed');
-    banner.querySelector('.txt').textContent = ev.code === 4001
-      ? 'Tu pase de entrada expiró. Recarga la página para volver a entrar.'
-      : 'Se perdió la conexión con la sala. Recarga la página para volver a entrar.';
-    banner.hidden = false;
+  socket.onclose = (ev) => {
+    if (ws !== socket || saliendo || ev.code === 4004 || ev.code === 4005) return;
+    reconectarWs();
   };
 }
 
@@ -1427,6 +1849,8 @@ function esperarAdmision(solicitudId) {
 
 btnEntrar.addEventListener('click', async () => {
   const nombre = inputNombre.value.trim() || 'Invitado';
+  credencialesSala = { nombre, password: inputPassword.value };
+  obtenerCtxAudio();
   btnEntrar.disabled = true;
   previewStream.getTracks().forEach(track => track.stop());
   try {
@@ -1502,6 +1926,7 @@ async function consultarPendientes() {
         tarjeta.append(txt, btns);
         contenedorEspera.appendChild(tarjeta);
         tarjetasEspera.set(p.solicitudId, tarjeta);
+        reproducirTono(sonidos.espera);
       }
     });
   } catch {} finally {
@@ -1647,6 +2072,7 @@ function agregarMensaje(nombre, texto, propio) {
   mensajes.scrollTop = mensajes.scrollHeight;
   if (!propio && !chatPanel.classList.contains('abierto')) {
     btnChat.classList.add('nuevo');
+    reproducirTono(sonidos.chat);
     mostrarAviso(`${nombre}: ${texto.length > 60 ? texto.slice(0, 60) + '...' : texto}`);
   }
 }
@@ -1753,6 +2179,9 @@ function salirConMotivo(motivo) {
   saliendo = true;
   if (grabador && grabador.state !== 'inactive') grabador.stop();
   clearInterval(monitorId);
+  clearInterval(pingId);
+  clearInterval(vozId);
+  clonVoz?.stop();
   clearInterval(relojId);
   clearInterval(esperaAnfitrionId);
   streamLocal?.getTracks().forEach((t) => t.stop());
@@ -1806,6 +2235,7 @@ async function abrirMenuDispositivos(menu, kind) {
           streamLocal.getAudioTracks().forEach(t => { streamLocal.removeTrack(t); t.stop(); });
           streamLocal.addTrack(nuevoTrack);
           await transceiversPub.microphone?.sender.replaceTrack(nuevoTrack);
+          iniciarMonitorMicLocal();
         } else {
           nuevoTrack.enabled = camActiva;
           nuevoTrack.contentHint = 'motion';
@@ -1857,6 +2287,19 @@ document.getElementById('btnEmojiChat').addEventListener('click', () => {
 // --- 3. GRABACIÓN LOCAL (ANFITRIÓN) ---
 const btnGrabar = document.getElementById('btnGrabar');
 const badgeGrabando = document.getElementById('badgeGrabando');
+async function subirGrabacion(blob, archivo, duracionSegundos) {
+  const params = new URLSearchParams({ archivo, duracionSegundos });
+  const resp = await fetch(`/api/rooms/${roomId}/grabacion-subir?${params}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'video/webm', 'x-host-key': leerHostKey() },
+    body: blob
+  });
+  if (resp.status === 501) return false;
+  const datos = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(datos.error || `HTTP ${resp.status}`);
+  return true;
+}
+
 let grabador = null;
 let fragmentosGrabacion = [];
 let inicioGrabacion = 0;
@@ -1904,13 +2347,26 @@ btnGrabar.addEventListener('click', async () => {
         a.click();
         URL.revokeObjectURL(url);
 
+        let enNube = false;
         try {
-          await apiJson(`/api/rooms/${roomId}/grabacion-local`, 'POST', {
-            hostKey: leerHostKey(),
-            archivo,
-            duracionSegundos
-          });
-          mostrarAviso('Grabación guardada y registrada');
+          const config = await apiJson('/api/grabaciones/config');
+          if (config.nube && blob.size <= config.maxBytes) {
+            mostrarAviso('Subiendo grabación a la nube...');
+            enNube = await subirGrabacion(blob, archivo, duracionSegundos);
+          }
+        } catch (err) {
+          console.warn('[grabacion] subida a la nube falló:', err.message);
+        }
+
+        try {
+          if (!enNube) {
+            await apiJson(`/api/rooms/${roomId}/grabacion-local`, 'POST', {
+              hostKey: leerHostKey(),
+              archivo,
+              duracionSegundos
+            });
+          }
+          mostrarAviso(enNube ? 'Grabación guardada y respaldada en la nube' : 'Grabación guardada y registrada');
         } catch (err) {
           mostrarAviso('Video descargado, pero no se registró en BD: ' + err.message);
         }
