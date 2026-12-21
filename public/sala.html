@@ -767,6 +767,7 @@
     let saliendo = false;
     let pcPub = null;
     let pcSub = null;
+    let generacionPc = 0;
     let pubSessionId = null;
     let subSessionId = null;
     let colaPub = Promise.resolve();
@@ -1043,9 +1044,7 @@
           if (intentosSfu < 6) setTimeout(() => reconstruirSfu('reintento'), 5000);
           else mostrarBannerRed('Se perdió la conexión de audio y video. Recarga la página para volver a entrar.');
         }
-      } finally {
-        reconstruyendoSfu = false;
-      }
+      } finally {}
     }
 
     async function aplicarPerfilCam() {
@@ -1407,61 +1406,77 @@
     }
 
     async function publicarPistas(entradas) {
-        const creados = [];
-        for (const { trackName, track, maxBitrate } of entradas) {
-          if (trackName === 'screen') track.contentHint = 'detail';
-          if (trackName === 'camera') track.contentHint = 'motion';
-          const tc = pcPub.addTransceiver(track, { direction: 'sendonly' });
-          if (trackName === 'camera' && esTelefono() && tc.setCodecPreferences && window.RTCRtpSender?.getCapabilities) {
-            try {
-              const codecs = RTCRtpSender.getCapabilities('video').codecs;
-              const h264 = codecs.filter((c) => /h264/i.test(c.mimeType));
-              const resto = codecs.filter((c) => !/h264/i.test(c.mimeType));
-              if (h264.length) tc.setCodecPreferences([...h264, ...resto]);
-            } catch (err) {
-              console.warn('[SFU pub] no se pudo preferir H264:', err.message);
-            }
-          }
-          transceiversPub[trackName] = tc;
-          creados.push({ tc, trackName });
-        }
-        const offer = await pcPub.createOffer();
-        await pcPub.setLocalDescription(offer);
-        await esperarIceGathering(pcPub);
-        const payloadTracks = creados.map(({ tc, trackName }) => ({ location: 'local', mid: tc.mid, trackName }));
-        const res = await apiJson(`/api/rooms/sfu/sessions/${pubSessionId}/tracks`, 'POST', {
-          sessionDescription: { type: offer.type, sdp: pcPub.localDescription.sdp },
-          tracks: payloadTracks
-        });
-        console.log('[SFU pub] publicado en sesión', pubSessionId, JSON.stringify(res.tracks), 'renegociar=', res.requiresImmediateRenegotiation, estadoPc(pcPub));
-        (res.tracks || []).forEach((t) => {
-          if (t.errorCode) console.error('[SFU pub] error en pista', t.trackName, t.errorCode, t.errorDescription);
-        });
-        await pcPub.setRemoteDescription(res.sessionDescription);
-        for (const { tc, trackName } of creados) {
-          const entrada = entradas.find((e) => e.trackName === trackName);
-          if (!entrada || !entrada.maxBitrate) continue;
+      const genActual = generacionPc;
+      const pc = pcPub;
+      const sesionId = pubSessionId;
+      if (!pc || !sesionId) return;
+
+      const creados = [];
+      for (const { trackName, track, maxBitrate } of entradas) {
+        if (trackName === 'screen') track.contentHint = 'detail';
+        if (trackName === 'camera') track.contentHint = 'motion';
+        const tc = pc.addTransceiver(track, { direction: 'sendonly' });
+        if (trackName === 'camera' && esTelefono() && tc.setCodecPreferences && window.RTCRtpSender?.getCapabilities) {
           try {
-            const params = tc.sender.getParameters();
-            if (!params.encodings || !params.encodings.length) params.encodings = [{}];
-            params.encodings[0].maxBitrate = entrada.maxBitrate;
-            params.encodings[0].maxFramerate = trackName === 'screen' ? 15 : 24;
-            if (trackName === 'camera') params.encodings[0].scaleResolutionDownBy = perfilesCam[nivelCam].escala;
-            if (trackName === 'screen') params.degradationPreference = 'maintain-resolution';
-            await tc.sender.setParameters(params);
-            console.log('[SFU pub] bitrate fijado', trackName, entrada.maxBitrate);
+            const codecs = RTCRtpSender.getCapabilities('video').codecs;
+            const h264 = codecs.filter((c) => /h264/i.test(c.mimeType));
+            const resto = codecs.filter((c) => !/h264/i.test(c.mimeType));
+            if (h264.length) tc.setCodecPreferences([...h264, ...resto]);
           } catch (err) {
-            console.warn('[SFU pub] no se pudo fijar bitrate de', trackName, err.message);
+            console.warn('[SFU pub] no se pudo preferir H264:', err.message);
           }
         }
-        const conectado = await esperarConexion(pcPub);
-        console.log('[SFU pub] conexión con Cloudflare:', conectado ? 'establecida' : 'NO establecida', estadoPc(pcPub));
-        if (!conectado) throw new Error('La conexión de publicación con Cloudflare no se estableció (ICE/DTLS)');
-        const publicados = {};
-        entradas.forEach((e) => { publicados[e.trackName] = e.trackName; });
-        if (ws && ws.readyState === 1) {
-              ws.send(JSON.stringify({ tipo: 'tracks-publicados', sessionId: pubSessionId, tracks: publicados }));
+        transceiversPub[trackName] = tc;
+        creados.push({ tc, trackName });
+      }
+
+      const offer = await pc.createOffer();
+      if (genActual !== generacionPc || pc !== pcPub) return;
+      await pc.setLocalDescription(offer);
+      await esperarIceGathering(pc);
+      if (genActual !== generacionPc || pc !== pcPub) return;
+
+      const payloadTracks = creados.map(({ tc, trackName }) => ({ location: 'local', mid: tc.mid, trackName }));
+      const res = await apiJson(`/api/rooms/sfu/sessions/${sesionId}/tracks`, 'POST', {
+        sessionDescription: { type: offer.type, sdp: pc.localDescription.sdp },
+        tracks: payloadTracks
+      });
+      if (genActual !== generacionPc || pc !== pcPub) return;
+
+      console.log('[SFU pub] publicado en sesión', sesionId, JSON.stringify(res.tracks), 'renegociar=', res.requiresImmediateRenegotiation, estadoPc(pc));
+      (res.tracks || []).forEach((t) => {
+        if (t.errorCode) console.error('[SFU pub] error en pista', t.trackName, t.errorCode, t.errorDescription);
+      });
+      await pc.setRemoteDescription(res.sessionDescription);
+      if (genActual !== generacionPc || pc !== pcPub) return;
+
+      for (const { tc, trackName } of creados) {
+        const entrada = entradas.find((e) => e.trackName === trackName);
+        if (!entrada || !entrada.maxBitrate) continue;
+        try {
+          const params = tc.sender.getParameters();
+          if (!params.encodings || !params.encodings.length) params.encodings = [{}];
+          params.encodings[0].maxBitrate = entrada.maxBitrate;
+          params.encodings[0].maxFramerate = trackName === 'screen' ? 15 : 24;
+          if (trackName === 'camera') params.encodings[0].scaleResolutionDownBy = perfilesCam[nivelCam].escala;
+          if (trackName === 'screen') params.degradationPreference = 'maintain-resolution';
+          await tc.sender.setParameters(params);
+          console.log('[SFU pub] bitrate fijado', trackName, entrada.maxBitrate);
+        } catch (err) {
+          console.warn('[SFU pub] no se pudo fijar bitrate de', trackName, err.message);
         }
+      }
+
+      const conectado = await esperarConexion(pc);
+      if (genActual !== generacionPc || pc !== pcPub) return;
+      console.log('[SFU pub] conexión con Cloudflare:', conectado ? 'establecida' : 'NO establecida', estadoPc(pc));
+      if (!conectado) throw new Error('La conexión de publicación con Cloudflare no se estableció (ICE/DTLS)');
+
+      const publicados = {};
+      entradas.forEach((e) => { publicados[e.trackName] = e.trackName; });
+      if (ws && ws.readyState === 1) {
+        ws.send(JSON.stringify({ tipo: 'tracks-publicados', sessionId: sesionId, tracks: publicados }));
+      }
     }
 
       async function cerrarTracksLocales(nombres) {
@@ -1532,21 +1547,22 @@
             });
           }
 
-          if (pendientes.length && subSessionId) {
+                    if (pendientes.length && subSessionId) {
+            const loteActual = pendientes.some((x) => x.p.subIndividual) ? [pendientes[0]] : pendientes;
             try {
               if (!(await esperarConexion(pcSub, 10000))) {
                 throw new Error('La conexión propia con Cloudflare aún no está establecida: ' + estadoPc(pcSub));
               }
-              const pedidas = pendientes.map(({ p, trackName }) => ({
+              const pedidas = loteActual.map(({ p, trackName }) => ({
                 location: 'remote',
                 sessionId: p.pubSessionId,
                 trackName
               }));
               console.log('[SFU sub] sesión propia:', subSessionId, 'pidiendo:', JSON.stringify(pedidas), estadoPc(pcSub));
               const res = await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/tracks`, 'POST', { tracks: pedidas });
-              (res.tracks || []).forEach((t) => {
+              (res.tracks || []).forEach((t, i) => {
                 const idx = pedidas.findIndex((x) => x.trackName === t.trackName && x.sessionId === t.sessionId);
-                const objetivo = pendientes[idx >= 0 ? idx : (res.tracks || []).indexOf(t)];
+                const objetivo = loteActual[idx >= 0 ? idx : i];
                 if (t.errorCode) {
                   console.error('[SFU sub] Cloudflare rechazó la pista', t.trackName, t.errorCode, t.errorDescription);
                   return;
@@ -1554,6 +1570,7 @@
                 if (t.mid && objetivo) {
                   objetivo.p.suscripciones[objetivo.trackName] = t.mid;
                   objetivo.p.mids[t.mid] = objetivo.trackName;
+                  objetivo.p.subIndividual = false;
                 }
               });
               if (res.requiresImmediateRenegotiation && res.sessionDescription) {
@@ -1567,9 +1584,18 @@
                 console.log('[SFU sub] renegociación completa', estadoPc(pcSub));
               }
               reintentosSub = 0;
+              if (loteActual.length < pendientes.length) {
+                setTimeout(() => sincronizarSuscripciones(), 50);
+              }
             } catch (err) {
               reintentosSub++;
               console.warn(`[SFU sub] fallo (${err.status || 'sin status'}): ${err.message}. Detalle:`, err.detalle, estadoPc(pcSub));
+              if (err.status === 410 && loteActual.length === 1) {
+                loteActual[0].p.pubSessionId = null;
+                loteActual[0].p.subIndividual = false;
+              } else if (err.status === 410) {
+                pendientes.forEach(({ p }) => { p.subIndividual = true; });
+              }
               if (reintentosSub <= 6) setTimeout(() => sincronizarSuscripciones(), Math.min(1000 * reintentosSub, 5000));
             }
           }
@@ -1620,6 +1646,7 @@
 }
 
 function limpiarParaReconexion() {
+  generacionPc++;
   clearInterval(pingId);
   [...monitoresVoz.keys()].filter((clave) => clave !== 'local').forEach(detenerMonitorAudio);
   participantes.clear();
@@ -1743,6 +1770,7 @@ async function conectarSala(ticket, reconexion = false) {
       document.getElementById('bannerRed').hidden = true;
       if (!reconexion) iniciarReloj();
       iniciarLatidoWs();
+      reconectando = false;
 
       const entradas = entradasLocales();
       if (entradas.length) await publicarTracksLocales(entradas);
@@ -1798,7 +1826,7 @@ async function conectarSala(ticket, reconexion = false) {
   };
 
   socket.onclose = (ev) => {
-    if (ws !== socket || saliendo || ev.code === 4004 || ev.code === 4005) return;
+    if (ws !== socket || saliendo || ev.code === 4000 || ev.code === 4004 || ev.code === 4005) return;
     reconectarWs();
   };
 }

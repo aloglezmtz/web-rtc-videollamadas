@@ -15,6 +15,7 @@ const http = require('http');
 const {
   validarEntornoCloudflare,
   emitirPaseSala,
+  emitirTokenSfu,
   silenciarEnSala,
   expulsarDeSala,
   finalizarSalaEnVivo,
@@ -61,18 +62,27 @@ function codigoSala() {
   const tramo = (n) => Array.from({ length: n }, () => letras[crypto.randomInt(letras.length)]).join('');
   return `${tramo(3)}-${tramo(4)}-${tramo(3)}`;
 }
+const { promisify } = require('util');
+const scryptAsync = promisify(crypto.scrypt);
+const cacheHostValido = new Map();
 
-function hashClave(clave) {
+async function hashClave(clave) {
   const sal = crypto.randomBytes(16).toString('hex');
-  return sal + ':' + crypto.scryptSync(String(clave), sal, 32).toString('hex');
+  const derivado = await scryptAsync(String(clave), sal, 32);
+  return sal + ':' + derivado.toString('hex');
 }
 
-function claveValida(clave, guardado) {
+async function claveValida(clave, guardado) {
+  if (!clave || !guardado) return false;
+  const cached = cacheHostValido.get(clave);
+  if (cached && cached.hash === guardado && cached.expira > Date.now()) return true;
+
   const [sal, hash] = guardado.split(':');
-  const calculado = crypto.scryptSync(String(clave), sal, 32);
-  return crypto.timingSafeEqual(calculado, Buffer.from(hash, 'hex'));
+  const calculado = await scryptAsync(String(clave), sal, 32);
+  const ok = crypto.timingSafeEqual(calculado, Buffer.from(hash, 'hex'));
+  if (ok) cacheHostValido.set(clave, { hash: guardado, expira: Date.now() + 10 * 60_000 });
+  return ok;
 }
-
 const fallos = new Map();
 const VENTANA = 10 * 60 * 1000;
 
@@ -135,7 +145,7 @@ app.post('/api/rooms', async (req, res) => {
     return res.status(500).json({ error: 'No se pudo crear la sala' });
   }
 
-  const token = await emitirToken(codigo, 'Anfitrión', true);
+  const token = crypto.randomBytes(24).toString('base64url');
 
   try {
     const registrada = await registrarSalaActiva({
@@ -147,8 +157,8 @@ app.post('/api/rooms', async (req, res) => {
     if (!registrada) throw new Error('Código de sala duplicado');
     await almacen.crear(codigo, {
       nombre: String(nombre).trim().slice(0, 60),
-      passwordHash: password ? hashClave(password) : null,
-      hostHash: hashClave(hostKey),
+      passwordHash: password ? await hashClave(password) : null,
+      hostHash: await hashClave(hostKey),
       salaEspera: salaEspera === true,
       creada: Date.now()
     });
@@ -181,13 +191,13 @@ app.post('/token', asincrono(async (req, res) => {
     return res.status(404).json({ error: 'Sala no encontrada' });
   }
 
-  const esHost = !!hostKey && claveValida(hostKey, sala.hostHash);
+  const esHost = !!hostKey && (await claveValida(hostKey, sala.hostHash));
   if (!esHost && sala.passwordHash) {
     const clave = req.ip + room;
     if (bloqueado(clave)) {
       return res.status(429).json({ error: 'Demasiados intentos, espera unos minutos' });
     }
-    if (!claveValida(password, sala.passwordHash)) {
+    if (!(await claveValida(password, sala.passwordHash))) {
       registrarFallo(clave);
       await registrarAuditoria({
         codigoSala: room,
@@ -223,8 +233,12 @@ app.post('/token', asincrono(async (req, res) => {
     return res.status(500).json({ error: 'No se pudo preparar la sala' });
   }
 
-  res.json({ token: await emitirToken(room, name, esHost) });
+  res.json({
+    token: await emitirToken(room, name, esHost),
+    sfuToken: emitirTokenSfu(room)
+  });
 }));
+
 
 app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
   const solicitud = FORMATO_SALA.test(req.params.codigo) && solicitudes.get(req.params.solicitudId);
@@ -245,7 +259,7 @@ app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
     await asegurarSala(solicitud.room);
     const token = await emitirToken(solicitud.room, solicitud.nombre, false);
     solicitudes.delete(req.params.solicitudId);
-    res.json({ estado: 'admitido', token });
+    res.json({ estado: 'admitido', token, sfuToken: emitirTokenSfu(solicitud.room) });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo preparar la sala' });
@@ -255,7 +269,7 @@ app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
 const exigirAnfitrion = asincrono(async (req, res, next) => {
   const sala = FORMATO_SALA.test(req.params.codigo) && await almacen.obtener(req.params.codigo);
   const hostKey = req.body && req.body.hostKey;
-  if (!sala || !hostKey || !claveValida(hostKey, sala.hostHash)) {
+  if (!sala || !hostKey || !(await claveValida(hostKey, sala.hostHash))) {
     registrarAuditoria({
       codigoSala: req.params.codigo,
       tipoEvento: 'ACCESO_HOST_DENEGADO',
