@@ -769,6 +769,7 @@
     let pcSub = null;
     let generacionPc = 0;
     let pubSessionId = null;
+    let sfuToken = '';
     let subSessionId = null;
     let colaPub = Promise.resolve();
     let colaSub = Promise.resolve();
@@ -1370,6 +1371,9 @@
 
     async function apiJson(url, method = 'GET', body) {
       const opts = { method, headers: {} };
+      if (sfuToken && url.startsWith('/api/rooms/sfu/')) {
+        opts.headers['x-sfu-token'] = sfuToken;
+      }
       if (body !== undefined) {
         opts.headers['Content-Type'] = 'application/json';
         opts.body = JSON.stringify(body);
@@ -1712,7 +1716,10 @@ async function reconectarWs() {
           salirConMotivo(4);
           return;
         }
+      } else {
+        acceso = datos;
       }
+      sfuToken = acceso.sfuToken || '';
       await conectarSala(acceso.token, true);
       reconectando = false;
       return;
@@ -1893,6 +1900,7 @@ btnEntrar.addEventListener('click', async () => {
       acceso = await esperarAdmision(datos.solicitudId);
       if (!acceso) return;
     }
+    sfuToken = acceso.sfuToken || '';
     await conectarSala(acceso.token);
   } catch (err) {
     alert('No se pudo entrar a la sala: ' + err.message);

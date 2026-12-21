@@ -9,32 +9,46 @@ const {
   crearSesionSfu,
   negociarTracksSfu,
   renegociarSesionSfu,
-  cerrarTracksSfu
+  cerrarTracksSfu,
+  validarTokenSfu,
+  registrarSesionSfu
 } = require('../lib/cloudflareRealtime');
 
 const router = express.Router();
 
-router.get('/sfu/ice-servers', async (_req, res) => {
+const exigirSfuToken = (validarSesion = false) => (req, res, next) => {
+  const token = String(req.headers['x-sfu-token'] || '');
+  const sessionId = validarSesion ? req.params.sessionId : null;
+  const acceso = validarTokenSfu(token, sessionId);
+  if (!acceso) {
+    return res.status(401).json({ error: 'Sesión SFU no autorizada o expirada' });
+  }
+  req.sfuRoom = acceso.room;
+  next();
+};
+
+router.get('/sfu/ice-servers', exigirSfuToken(false), async (_req, res) => {
   try {
     const datos = await generarIceServers();
     res.json(datos);
   } catch (err) {
     console.error('[turn] Error:', err.message);
-    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
+    res.status(err.status || 502).json({ error: 'No se pudieron obtener servidores ICE' });
   }
 });
 
-router.post('/sfu/sessions', async (_req, res) => {
+router.post('/sfu/sessions', exigirSfuToken(false), async (req, res) => {
   try {
     const datos = await crearSesionSfu();
+    if (datos?.sessionId) registrarSesionSfu(datos.sessionId, req.sfuRoom);
     res.json(datos);
   } catch (err) {
     console.error('[sfu/sessions] Error:', err.message);
-    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
+    res.status(err.status || 502).json({ error: 'No se pudo crear sesión multimedia' });
   }
 });
 
-router.post('/sfu/sessions/:sessionId/tracks', express.json({ limit: '1mb' }), async (req, res) => {
+router.post('/sfu/sessions/:sessionId/tracks', exigirSfuToken(true), express.json({ limit: '1mb' }), async (req, res) => {
   try {
     const tracks = Array.isArray(req.body?.tracks) ? req.body.tracks : [];
     const tieneLocal = tracks.some((t) => t.location === 'local');
@@ -42,32 +56,31 @@ router.post('/sfu/sessions/:sessionId/tracks', express.json({ limit: '1mb' }), a
     if (tieneLocal && tieneRemote) {
       return res.status(400).json({ error: 'No mezcles pistas local y remote en la misma petición' });
     }
-    console.log('[sfu/tracks] sesión', req.params.sessionId, JSON.stringify(tracks));
     const datos = await negociarTracksSfu(req.params.sessionId, req.body);
     res.json(datos);
   } catch (err) {
     console.error('[sfu/tracks] Error:', err.status, err.message, JSON.stringify(err.detalle));
-    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
+    res.status(err.status === 410 ? 410 : (err.status || 502)).json({ error: 'Error negociando pistas multimedia' });
   }
 });
 
-router.put('/sfu/sessions/:sessionId/renegotiate', express.json({ limit: '1mb' }), async (req, res) => {
+router.put('/sfu/sessions/:sessionId/renegotiate', exigirSfuToken(true), express.json({ limit: '1mb' }), async (req, res) => {
   try {
     const datos = await renegociarSesionSfu(req.params.sessionId, req.body);
     res.json(datos);
   } catch (err) {
     console.error('[sfu/renegotiate] Error:', err.message);
-    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
+    res.status(err.status || 502).json({ error: 'Error renegociando sesión' });
   }
 });
 
-router.put('/sfu/sessions/:sessionId/tracks/close', express.json({ limit: '1mb' }), async (req, res) => {
+router.put('/sfu/sessions/:sessionId/tracks/close', exigirSfuToken(true), express.json({ limit: '1mb' }), async (req, res) => {
   try {
     const datos = await cerrarTracksSfu(req.params.sessionId, req.body);
     res.json(datos);
   } catch (err) {
     console.error('[sfu/close] Error:', err.message);
-    res.status(err.status || 502).json({ error: err.message, detalle: err.detalle });
+    res.status(err.status || 502).json({ error: 'Error cerrando pistas' });
   }
 });
 
