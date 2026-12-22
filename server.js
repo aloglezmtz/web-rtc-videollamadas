@@ -112,6 +112,9 @@ const timerEspera = setInterval(() => {
   for (const [id, s] of solicitudes) {
     if (ahora - s.actividad > ESPERA_TTL) solicitudes.delete(id);
   }
+  for (const [clave, f] of fallos) {
+    if (ahora - f.desde >= VENTANA) fallos.delete(clave);
+  }
 }, 60 * 1000);
 timerEspera.unref();
 
@@ -126,14 +129,21 @@ async function emitirToken(room, name, esHost) {
 
 app.post('/api/rooms', async (req, res) => {
   const { nombre = '', password = '', idAgencia, apiKeyAgencia, salaEspera = false } = req.body || {};
+  const claveCrear = 'crear:' + req.ip;
+  if (bloqueado(claveCrear)) {
+    return res.status(429).json({ error: 'Demasiados intentos, espera unos minutos' });
+  }
   let ag;
   try {
     ag = await resolverAgencia(idAgencia, apiKeyAgencia);
   } catch (err) {
-    console.error('[rooms] validar agencia:', err);
-    return res.status(500).json({ error: 'No se pudo validar la agencia' });
+    console.error('[rooms] Error validando agencia:', err.message);
+    return res.status(503).json({ error: 'No se pudo validar la agencia' });
   }
-  if (!ag.ok) return res.status(ag.status).json({ error: ag.error });
+  if (!ag.ok) {
+    if (ag.status === 401 || ag.status === 403) registrarFallo(claveCrear);
+    return res.status(ag.status).json({ error: ag.error });
+  }
 
   const codigo = codigoSala();
   const hostKey = crypto.randomBytes(24).toString('hex');

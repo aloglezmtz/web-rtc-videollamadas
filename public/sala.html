@@ -1029,6 +1029,7 @@
           anterior?.close();
           Object.keys(transceiversPub).forEach((k) => { delete transceiversPub[k]; });
           participantes.forEach((p) => { p.suscripciones = {}; p.mids = {}; });
+          midsPorCerrar.clear();
           reintentosSub = 0;
           await prepararSfu();
           const entradas = entradasLocales();
@@ -1504,6 +1505,60 @@
 
       let reintentosSub = 0;
 
+      const midsPorCerrar = new Set();
+      function soltarSuscripcion(p, trackName) {
+        const mid = p.suscripciones[trackName];
+        if (!mid) return;
+        midsPorCerrar.add(mid);
+        delete p.suscripciones[trackName];
+        delete p.mids[mid];
+      }
+
+      async function cerrarMidsPendientes() {
+        const pc = pcSub;
+        const sesionId = subSessionId;
+        if (!midsPorCerrar.size) return true;
+        if (!pc || !sesionId || !(await esperarConexion(pc, 10000))) return false;
+
+        const transceivers = pc.getTransceivers().filter((t) => midsPorCerrar.has(t.mid));
+        const mids = transceivers.map((t) => t.mid);
+        if (!mids.length) {
+          midsPorCerrar.clear();
+          return true;
+        }
+
+        try {
+          transceivers.forEach((t) => t.stop());
+          const offer = await pc.createOffer();
+          await pc.setLocalDescription(offer);
+          await esperarIceGathering(pc);
+          const res = await apiJson(`/api/rooms/sfu/sessions/${sesionId}/tracks/close`, 'PUT', {
+            tracks: mids.map((mid) => ({ mid })),
+            sessionDescription: { type: 'offer', sdp: pc.localDescription.sdp },
+            force: false
+          });
+          if (!res.sessionDescription) throw new Error(res.errorDescription || 'Cierre sin SDP');
+          await pc.setRemoteDescription(res.sessionDescription);
+          if (res.requiresImmediateRenegotiation && res.sessionDescription.type === 'offer') {
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            await esperarIceGathering(pc);
+            await apiJson(`/api/rooms/sfu/sessions/${sesionId}/renegotiate`, 'PUT', {
+              sessionDescription: { type: 'answer', sdp: pc.localDescription.sdp }
+            });
+          }
+          (res.tracks || []).filter((t) => t.errorCode)
+            .forEach((t) => console.warn('[SFU sub] cierre', t.mid, t.errorCode, t.errorDescription));
+          midsPorCerrar.clear();
+          return true;
+        } catch (err) {
+          console.warn('[SFU sub] cierre de pistas falló:', err.message);
+          reconstruirSfu('cierre-de-pistas-fallido');
+          return false;
+        }
+      }
+
+
       function calcularCambiosSub() {
         const remotos = [...participantes.values()].filter((p) => p.identity !== yo.identity && p.pubSessionId);
         const limiteCam = maxCamarasRemotas();
@@ -1551,7 +1606,7 @@
             });
           }
 
-                    if (pendientes.length && subSessionId) {
+          if (pendientes.length && subSessionId) {
             const loteActual = pendientes.some((x) => x.p.subIndividual) ? [pendientes[0]] : pendientes;
             try {
               if (!(await esperarConexion(pcSub, 10000))) {
@@ -1571,7 +1626,13 @@
                   console.error('[SFU sub] Cloudflare rechazó la pista', t.trackName, t.errorCode, t.errorDescription);
                   return;
                 }
-                if (t.mid && objetivo) {
+                                const pedida = pedidas[idx >= 0 ? idx : i];
+                const obsoleta = objetivo && (participantes.get(objetivo.p.identity) !== objetivo.p ||
+                  objetivo.p.pubSessionId !== pedida.sessionId);
+                if (t.mid && obsoleta) {
+                  midsPorCerrar.add(t.mid);
+                  setTimeout(() => sincronizarSuscripciones(), 50);
+                } else if (t.mid && objetivo) {
                   objetivo.p.suscripciones[objetivo.trackName] = t.mid;
                   objetivo.p.mids[t.mid] = objetivo.trackName;
                   objetivo.p.subIndividual = false;
@@ -1654,6 +1715,7 @@ function limpiarParaReconexion() {
   clearInterval(pingId);
   [...monitoresVoz.keys()].filter((clave) => clave !== 'local').forEach(detenerMonitorAudio);
   participantes.clear();
+  midsPorCerrar.clear();
   document.querySelectorAll('.tile').forEach((t) => t.remove());
   fijadoId = null;
   actualizarContador();
@@ -1762,7 +1824,7 @@ async function conectarSala(ticket, reconexion = false) {
 
       if (yo.host) {
         document.getElementById('acciones').hidden = false;
-        document.getElementById('btnGrabar').hidden = false;
+        document.getElementById('btnGrabar').hidden = !navigator.mediaDevices?.getDisplayMedia;
         if (salaConEspera) iniciarEsperaAnfitrion();
       }
 
@@ -1791,8 +1853,8 @@ async function conectarSala(ticket, reconexion = false) {
       const p = participantes.get(msg.identity);
       if (p) {
         if (p.pubSessionId && p.pubSessionId !== msg.pubSessionId) {
-          p.suscripciones = {};
-          p.mids = {};
+          Object.keys(p.suscripciones).forEach((n) => soltarSuscripcion(p, n));
+          quitarTile(p.identity + '-pantalla');
         }
         p.pubSessionId = msg.pubSessionId;
         p.tracks = msg.tracks || {};
@@ -1810,6 +1872,8 @@ async function conectarSala(ticket, reconexion = false) {
         await sincronizarSuscripciones();
       }
     } else if (msg.tipo === 'participante-salio') {
+      const p = participantes.get(msg.identity);
+      if (p) Object.keys(p.suscripciones).forEach((n) => soltarSuscripcion(p, n));
       participantes.delete(msg.identity);
       detenerMonitorAudio(msg.identity);
       quitarTile(msg.identity);
@@ -2339,6 +2403,23 @@ async function subirGrabacion(blob, archivo, duracionSegundos) {
 let grabador = null;
 let fragmentosGrabacion = [];
 let inicioGrabacion = 0;
+let fuenteMicGrabacion = null;
+let ctxAudioGrabacion = null;
+let destinoGrabacion = null;
+
+function actualizarMicEnGrabacion() {
+  if (!ctxAudioGrabacion || !destinoGrabacion) return;
+  try {
+    fuenteMicGrabacion?.disconnect();
+    fuenteMicGrabacion = null;
+    if (streamLocal?.getAudioTracks().length) {
+      fuenteMicGrabacion = ctxAudioGrabacion.createMediaStreamSource(new MediaStream(streamLocal.getAudioTracks()));
+      fuenteMicGrabacion.connect(destinoGrabacion);
+    }
+  } catch (err) {
+    console.warn('[grabacion] no se pudo reconectar micrófono:', err.message);
+  }
+}
 
 btnGrabar.addEventListener('click', async () => {
   if (!grabador || grabador.state === 'inactive') {
@@ -2348,9 +2429,10 @@ btnGrabar.addEventListener('click', async () => {
       const destino = ctxAudio.createMediaStreamDestination();
       await ctxAudio.resume().catch(() => {});
 
-      if (streamLocal?.getAudioTracks().length) {
-        ctxAudio.createMediaStreamSource(new MediaStream(streamLocal.getAudioTracks())).connect(destino);
-      }
+      ctxAudioGrabacion = ctxAudio;
+      destinoGrabacion = destino;
+      actualizarMicEnGrabacion();
+
       if (pantallaRec.getAudioTracks().length) {
         ctxAudio.createMediaStreamSource(new MediaStream(pantallaRec.getAudioTracks())).connect(destino);
       }
@@ -2361,27 +2443,43 @@ btnGrabar.addEventListener('click', async () => {
       ]);
 
       fragmentosGrabacion = [];
-      const tipoGrabacion = ['video/webm;codecs=vp8,opus', 'video/webm'].find((t) => MediaRecorder.isTypeSupported(t));
+      const tipoGrabacion = [
+        'video/webm;codecs=vp8,opus',
+        'video/webm',
+        'video/mp4'
+      ].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+      const esMp4 = tipoGrabacion.includes('mp4');
+      const extArchivo = esMp4 ? 'mp4' : 'webm';
+      const tipoFinal = tipoGrabacion ? tipoGrabacion.split(';')[0] : 'video/webm';
+
       grabador = new MediaRecorder(streamCombinado, tipoGrabacion ? { mimeType: tipoGrabacion } : undefined);
       grabador.ondataavailable = (e) => { if (e.data.size > 0) fragmentosGrabacion.push(e.data); };
 
       grabador.onstop = async () => {
         pantallaRec.getTracks().forEach(t => t.stop());
+        fuenteMicGrabacion = null;
+        ctxAudioGrabacion = null;
+        destinoGrabacion = null;
         ctxAudio.close().catch(() => {});
         btnGrabar.classList.remove('grabando');
         badgeGrabando.classList.remove('visible');
         cambiarIcono(btnGrabar, 'i-rec', 'Grabar reunión');
 
         const duracionSegundos = Math.max(1, Math.round((Date.now() - inicioGrabacion) / 1000));
-        const archivo = `reunion-${roomId}-${Date.now()}.webm`;
-        const blob = new Blob(fragmentosGrabacion, { type: 'video/webm' });
+        const archivo = `reunion-${roomId}-${Date.now()}.${extArchivo}`;
+        const blob = new Blob(fragmentosGrabacion, { type: tipoFinal });
 
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
+        a.style.display = 'none';
         a.href = url;
         a.download = archivo;
+        document.body.appendChild(a);
         a.click();
-        URL.revokeObjectURL(url);
+        setTimeout(() => {
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+        }, 10_000);
 
         let enNube = false;
         try {
@@ -2425,7 +2523,6 @@ btnGrabar.addEventListener('click', async () => {
     grabador.stop();
   }
 });
-
 
 cargarInfo().then((ok) => { if (ok) init(); });
 
