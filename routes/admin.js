@@ -65,6 +65,13 @@ async function exigirAdmin(req, res, next) {
 router.use(exigirAdmin);
 router.use((req, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
 
+const soloPrincipal = (req, res, next) => {
+  if (req.actorId !== '1') {
+    return res.status(403).json({ error: 'Solo el administrador principal puede realizar esta acción' });
+  }
+  next();
+};
+
 router.get('/me', (req, res) => res.json({ actor: req.actor, esPrincipal: req.actorId === '1' }));
 
 router.post('/logout', ah(async (req, res) => {
@@ -75,7 +82,7 @@ router.post('/logout', ah(async (req, res) => {
 /* ---------- agencias ---------- */
 router.get('/agencias', ah(async (req, res) => res.json({ filas: await db.listarAgencias() })));
 
-router.post('/agencias', ah(async (req, res) => {
+router.post('/agencias', soloPrincipal, ah(async (req, res) => {
   const { idAgencia, nombre, password, limiteMinutos } = req.body || {};
   if (!/^[A-Za-z0-9._-]{2,64}$/.test(idAgencia || '') || typeof nombre !== 'string' || !nombre.trim()) {
     return res.status(400).json({ error: 'idAgencia (2 a 64 caracteres: letras, números, . _ -) y nombre son obligatorios' });
@@ -86,7 +93,7 @@ router.post('/agencias', ah(async (req, res) => {
   res.status(201).json({ ok: true });
 }));
 
-router.post('/agencias/:id/estado', ah(async (req, res) => {
+router.post('/agencias/:id/estado', soloPrincipal, ah(async (req, res) => {
   if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
   const activa = !!(req.body && req.body.activa);
   if (!await db.cambiarEstadoAgencia(req.params.id, activa)) return res.status(404).json({ error: 'Agencia no encontrada' });
@@ -94,7 +101,7 @@ router.post('/agencias/:id/estado', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-router.post('/agencias/:id/password', ah(async (req, res) => {
+router.post('/agencias/:id/password', soloPrincipal, ah(async (req, res) => {
   if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
   const { password } = req.body || {};
   if (!passwordValida(password)) return res.status(400).json({ error: 'La contraseña debe tener entre 6 y 100 caracteres' });
@@ -103,7 +110,7 @@ router.post('/agencias/:id/password', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-router.put('/agencias/:id', ah(async (req, res) => {
+router.put('/agencias/:id', soloPrincipal, ah(async (req, res) => {
   if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
   const { idAgencia, nombre, limiteMinutos, password } = req.body || {};
   const r = await db.editarAgencia(req.params.id, { idAgencia, nombre, limiteMinutos, password });
@@ -112,7 +119,7 @@ router.put('/agencias/:id', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-router.delete('/agencias/:id', ah(async (req, res) => {
+router.delete('/agencias/:id', soloPrincipal, ah(async (req, res) => {
   if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
   const r = await db.eliminarAgencia(req.params.id);
   if (r.error) return res.status(r.status || 400).json({ error: r.error });
@@ -131,7 +138,6 @@ router.delete('/salas-activas/:codigo', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-
 router.get('/historial', ah(async (req, res) => {
   const { limit, offset } = paginar(req.query);
   res.json({ filas: await db.historial({ codigo: req.query.codigo }, limit, offset) });
@@ -142,8 +148,7 @@ router.get('/participantes', ah(async (req, res) => {
   res.json({ filas: await db.participantes({ codigo: req.query.codigo }, limit, offset) });
 }));
 
-router.get('/auditoria', ah(async (req, res) => {
-  if (req.actorId !== '1') return res.status(403).json({ error: 'Solo el administrador principal puede ver la auditoría' });
+router.get('/auditoria', soloPrincipal, ah(async (req, res) => {
   const { limit, offset } = paginar(req.query);
   res.json({ filas: await db.auditoria({ evento: req.query.evento }, limit, offset) });
 }));
@@ -162,10 +167,7 @@ function enviarCSV(res, nombre, csv) {
   res.send(csv);
 }
 
-router.get('/export/consumo.csv', ah(async (req, res) => {
-  if (req.actorId !== '1') {
-    return res.status(403).json({ error: 'Solo el administrador principal puede descargar este reporte' });
-  }
+router.get('/export/consumo.csv', soloPrincipal, ah(async (req, res) => {
   const anio = req.query.anio ? enteroEn(req.query.anio, 2000, 2100) : null;
   if (req.query.anio && (anio === null || Number.isNaN(anio))) {
     return res.status(400).json({ error: 'Año inválido' });
@@ -176,10 +178,7 @@ router.get('/export/consumo.csv', ah(async (req, res) => {
   enviarCSV(res, `consumo-mensual-${anio || 'completo'}.csv`, csv);
 }));
 
-router.get('/export/historial.csv', ah(async (req, res) => {
-  if (req.actorId !== '1') {
-    return res.status(403).json({ error: 'Solo el administrador principal puede descargar este reporte' });
-  }
+router.get('/export/historial.csv', soloPrincipal, ah(async (req, res) => {
   const anio = enteroEn(req.query.anio, 2000, 2100);
   const mes = enteroEn(req.query.mes, 1, 12);
   const codigo = typeof req.query.codigo === 'string' ? req.query.codigo.trim() : '';
@@ -192,22 +191,16 @@ router.get('/export/historial.csv', ah(async (req, res) => {
   enviarCSV(res, `historial-${sufijo}.csv`, csv);
 }));
 
-router.get('/export/agencias.csv', ah(async (req, res) => {
-  if (req.actorId !== '1') {
-    return res.status(403).json({ error: 'Solo el administrador principal puede descargar este reporte' });
-  }
+router.get('/export/agencias.csv', soloPrincipal, ah(async (req, res) => {
   const csv = await db.exportarAgenciasCSV();
   await db.auditar('export_agencias_csv', req.actor, {}, req.ip);
   enviarCSV(res, `agencias-${new Date().toISOString().slice(0, 10)}.csv`, csv);
 }));
 
 /* ---------- administradores ---------- */
-router.get('/usuarios', ah(async (req, res) => res.json({ filas: await db.listarUsuarios() })));
+router.get('/usuarios', soloPrincipal, ah(async (req, res) => res.json({ filas: await db.listarUsuarios() })));
 
-router.post('/usuarios', ah(async (req, res) => {
-  if (!req.admin || req.admin.rol !== 'principal') {
-    return res.status(403).json({ error: 'Solo el administrador principal puede crear usuarios' });
-  }
+router.post('/usuarios', soloPrincipal, ah(async (req, res) => {
   const { usuario, password } = req.body || {};
   const r = await db.crearUsuario(usuario, password);
   if (r.error) return res.status(r.status || 400).json({ error: r.error });
@@ -215,7 +208,7 @@ router.post('/usuarios', ah(async (req, res) => {
   res.status(201).json({ ok: true });
 }));
 
-router.put('/usuarios/:id', ah(async (req, res) => {
+router.put('/usuarios/:id', soloPrincipal, ah(async (req, res) => {
   if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
   const { usuario, password } = req.body || {};
   const r = await db.editarUsuario(req.params.id, { usuario, password });
@@ -224,12 +217,11 @@ router.put('/usuarios/:id', ah(async (req, res) => {
   res.json({ ok: true });
 }));
 
-router.delete('/usuarios/:id', ah(async (req, res) => {
-  if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
-  const r = await db.eliminarUsuario(req.params.id, req.actor);
-  if (r.error) return res.status(r.status || 400).json({ error: r.error });
-  await db.auditar('admin_eliminado', req.actor, { id: req.params.id, usuario: r.usuario }, req.ip);
-  res.json({ ok: true });
+router.delete('/usuarios/:id', soloPrincipal, ah(async (req, res) => {
+if (!idValido(req.params.id)) return res.status(400).json({ error: 'Id inválido' });
+const r = await db.eliminarUsuario(req.params.id, req.actor);
+if (r.error) return res.status(r.status || 400).json({ error: r.error });
+await db.auditar('admin_eliminado', req.actor, { id: req.params.id, usuario: r.usuario }, req.ip);
+res.json({ ok: true });
 }));
-
 module.exports = { router };
