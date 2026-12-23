@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portal de agencias</title>
+  <style>
+    :root { --bg: #202124; --panel: #28292c; --panel-2: #303134; --tarjeta: #3c4043; --borde: rgba(255,255,255,.1); --texto: #e8eaed; --suave: #9aa0a6; --acento: #8ab4f8; --ok: #81c995; --peligro: #ea4335; --aviso: #fdd663; }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: var(--bg); color: var(--texto); color-scheme: dark; font-family: 'Google Sans', 'Segoe UI', system-ui, -apple-system, sans-serif; font-size: 14px; }
+    main { max-width: 920px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { font-size: 22px; font-weight: 500; margin: 0; }
+    h2 { font-size: 16px; font-weight: 500; margin: 0 0 14px; }
+    section, #login { background: var(--panel); border: 1px solid var(--borde); border-radius: 12px; padding: 20px; margin-top: 16px; }
+    #login { max-width: 360px; margin: 12vh auto 0; display: flex; flex-direction: column; gap: 12px; }
+    input { padding: 11px 14px; border: 1px solid #5f6368; border-radius: 8px; background: transparent; color: var(--texto); font: inherit; min-width: 0; }
+    input:focus { border-color: var(--acento); }
+    button { font: inherit; cursor: pointer; border: 0; border-radius: 8px; padding: 10px 16px; background: var(--tarjeta); color: var(--texto); }
+    button.principal { background: var(--acento); color: var(--bg); font-weight: 600; }
+    button.peligro { background: transparent; color: var(--peligro); border: 1px solid var(--peligro); }
+    button:disabled { opacity: .45; cursor: default; }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+    a { color: var(--acento); }
+    .fila { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    .entre { justify-content: space-between; }
+    .suave { color: var(--suave); }
+    .error { color: var(--peligro); margin: 0; min-height: 1.2em; }
+    #restantes { font-size: 34px; font-weight: 500; }
+    .barra { height: 12px; background: var(--tarjeta); border-radius: 999px; overflow: hidden; margin: 12px 0 8px; }
+    .barra div { height: 100%; width: 0; background: var(--ok); transition: width .4s; }
+    #formSala input[type=text], #formSala input[type=password] { flex: 1 1 200px; }
+    .enlace { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+    .enlace span { width: 70px; flex-shrink: 0; color: var(--suave); }
+    .enlace input { flex: 1; }
+    .sala { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 12px 0; border-top: 1px solid var(--borde); }
+    .sala div { flex: 1 1 220px; }
+    .tabla { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; white-space: nowrap; }
+    th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--borde); }
+    th { color: var(--suave); font-weight: 500; }
+    #toast { position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: var(--panel-2); padding: 10px 18px; border-radius: 8px; box-shadow: 0 6px 24px rgba(0,0,0,.5); opacity: 0; pointer-events: none; transition: opacity .2s; }
+    #toast.visible { opacity: 1; }
+  </style>
+</head>
+<body>
+  <main>
+    <form id="login" hidden>
+      <h1>Portal de agencias</h1>
+      <input id="idAgencia" placeholder="Id de agencia" autocomplete="username" required>
+      <input id="password" type="password" placeholder="Contraseña" autocomplete="current-password" required>
+      <button class="principal">Entrar</button>
+      <p class="error" id="errorLogin" role="alert"></p>
+    </form>
+
+    <div id="panel" hidden>
+      <div class="fila entre">
+        <h1 id="nombre"></h1>
+        <div class="fila">
+          <button type="button" id="btnActualizar">Actualizar</button>
+          <button type="button" id="btnSalir">Cerrar sesión</button>
+        </div>
+      </div>
+
+      <section>
+        <h2>Minutos de este mes</h2>
+        <div><span id="restantes"></span> <span class="suave" id="restantesTexto"></span></div>
+        <div class="barra" id="barra" role="progressbar" aria-valuemin="0" aria-valuemax="100"><div id="relleno"></div></div>
+        <span class="suave" id="consumo"></span>
+      </section>
+
+      <section>
+        <h2>Nueva sala</h2>
+        <form id="formSala" class="fila">
+          <input type="text" id="salaNombre" placeholder="Nombre de la sala" maxlength="60">
+          <input type="password" id="salaClave" placeholder="Contraseña (opcional)" autocomplete="new-password">
+          <label class="fila"><input type="checkbox" id="salaEspera"> Sala de espera</label>
+          <button class="principal" id="btnCrear">Crear sala</button>
+        </form>
+        <div id="nueva" hidden>
+          <div class="enlace"><span>Invitado</span><input id="linkInvitado" readonly><button type="button" data-copiar="linkInvitado">Copiar</button></div>
+          <div class="enlace"><span>Anfitrión</span><input id="linkHost" readonly><button type="button" data-copiar="linkHost">Copiar</button></div>
+          <p class="suave">El enlace de anfitrión da control total de la sala. No lo compartas con invitados. <a id="abrirSala" target="_blank" rel="noopener">Entrar como anfitrión</a></p>
+        </div>
+      </section>
+
+      <section>
+        <h2>Salas activas</h2>
+        <div id="salas"></div>
+      </section>
+
+      <section>
+        <div class="fila entre">
+          <h2>Historial de llamadas</h2>
+          <button type="button" id="btnCsv">Descargar CSV</button>
+        </div>
+        <div class="tabla">
+          <table>
+            <thead><tr><th>Sala</th><th>Fecha</th><th>Duración</th><th>Cierre</th></tr></thead>
+            <tbody id="historial"></tbody>
+          </table>
+        </div>
+        <div class="fila entre" style="margin-top:12px">
+          <button type="button" id="btnAnterior">Anterior</button>
+          <span class="suave" id="paginaTexto"></span>
+          <button type="button" id="btnSiguiente">Siguiente</button>
+        </div>
+      </section>
+    </div>
+  </main>
+  <div id="toast" role="status"></div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let token = sessionStorage.getItem('tokenAgencia') || '';
+    let pagina = 1;
+    let toastTimer;
+
+    function aviso(texto) {
+      $('toast').textContent = texto;
+      $('toast').classList.add('visible');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => $('toast').classList.remove('visible'), 3000);
+    }
+
+    function mostrarLogin(mensaje = '') {
+      token = '';
+      sessionStorage.removeItem('tokenAgencia');
+      $('panel').hidden = true;
+      $('nueva').hidden = true;
+      $('login').hidden = false;
+      $('errorLogin').textContent = mensaje;
+    }
+
+    async function api(ruta, metodo = 'GET', cuerpo) {
+      const headers = {};
+      if (token) headers.Authorization = 'Bearer ' + token;
+      if (cuerpo) headers['Content-Type'] = 'application/json';
+      const resp = await fetch('/api/agencia' + ruta, { method: metodo, headers, body: cuerpo && JSON.stringify(cuerpo) });
+      if (!resp.ok) {
+        const datos = await resp.json().catch(() => ({}));
+        const mensaje = datos.error || 'No se pudo completar la solicitud';
+        if (resp.status === 401 && ruta !== '/login') mostrarLogin(mensaje);
+        throw new Error(mensaje);
+      }
+      return ruta.endsWith('.csv') ? resp.blob() : resp.json();
+    }
+
+    function crear(etiqueta, texto) {
+      const el = document.createElement(etiqueta);
+      if (texto !== undefined) el.textContent = texto;
+      return el;
+    }
+
+    const duracion = (seg) => `${Math.floor(seg / 60)} min ${seg % 60} s`;
+    const leerLocal = (clave) => { try { return localStorage.getItem(clave) || ''; } catch { return ''; } };
+
+    function enlaceHost(room, hostKey, clave) {
+      const datos = new URLSearchParams({ host: hostKey });
+      if (clave) datos.set('clave', clave);
+      return `${location.origin}/${room}#${datos}`;
+    }
+
+    async function copiar(texto) {
+      try {
+        await navigator.clipboard.writeText(texto);
+        aviso('Enlace copiado');
+      } catch {
+        aviso('No se pudo copiar, selecciona el texto');
+      }
+    }
+
+    function pintarPanel(d) {
+      $('nombre').textContent = d.nombre;
+      const sinLimite = !d.limite;
+      const porcentaje = sinLimite ? 0 : Math.min(100, Math.round((d.usados / d.limite) * 100));
+      $('restantes').textContent = sinLimite ? 'Sin límite' : Math.max(0, d.limite - d.usados);
+      $('restantesTexto').textContent = sinLimite ? '' : 'minutos restantes';
+      $('consumo').textContent = sinLimite ? `${d.usados} minutos usados` : `${d.usados} de ${d.limite} minutos usados (${porcentaje}%)`;
+      $('relleno').style.width = porcentaje + '%';
+      $('relleno').style.background = porcentaje >= 90 ? 'var(--peligro)' : porcentaje >= 70 ? 'var(--aviso)' : 'var(--ok)';
+      $('barra').setAttribute('aria-valuenow', porcentaje);
+      $('btnCrear').disabled = !sinLimite && d.usados >= d.limite;
+
+      $('salas').replaceChildren(...d.salas.map(pintarSala));
+      if (!d.salas.length) $('salas').append(crear('span', 'No hay salas activas. Crea una arriba.'));
+    }
+
+    function pintarSala(s) {
+      const fila = crear('div');
+      fila.className = 'sala';
+      const info = crear('div');
+      const detalle = crear('span', `Abierta hace ${Math.floor(s.segundos / 60)} min`);
+      detalle.className = 'suave';
+      info.append(crear('strong', s.nombre || s.codigo), crear('br'), detalle);
+      if (s.nombre) detalle.textContent += `, código ${s.codigo}`;
+
+      const invitado = crear('button', 'Copiar enlace');
+      invitado.onclick = () => copiar(`${location.origin}/${s.codigo}`);
+      fila.append(info, invitado);
+
+      const hostKey = leerLocal('hostkey:' + s.codigo);
+      if (hostKey) {
+        const entrar = crear('button', 'Entrar como anfitrión');
+        entrar.onclick = () => window.open(enlaceHost(s.codigo, hostKey, leerLocal('clave:' + s.codigo)), '_blank', 'noopener');
+        fila.append(entrar);
+      }
+
+      const cerrar = crear('button', 'Cerrar sala');
+      cerrar.className = 'peligro';
+      cerrar.onclick = async () => {
+        if (cerrar.dataset.confirmar !== 'si') {
+          cerrar.dataset.confirmar = 'si';
+          cerrar.textContent = 'Confirmar cierre';
+          setTimeout(() => { cerrar.dataset.confirmar = ''; cerrar.textContent = 'Cerrar sala'; }, 4000);
+          return;
+        }
+        cerrar.disabled = true;
+        try {
+          await api(`/salas/${s.codigo}/cerrar`, 'POST');
+          aviso('Sala cerrada');
+          await cargar();
+        } catch (err) {
+          aviso(err.message);
+          cerrar.disabled = false;
+        }
+      };
+      fila.append(cerrar);
+      return fila;
+    }
+
+    async function cargarHistorial() {
+      const h = await api('/historial?pagina=' + pagina);
+      pagina = h.pagina;
+      $('historial').replaceChildren(...h.filas.map((f) => {
+        const tr = crear('tr');
+        const fecha = f.fecha ? new Date(f.fecha).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : 'Sin fecha';
+        tr.append(crear('td', f.codigo), crear('td', fecha), crear('td', duracion(f.segundos)), crear('td', f.motivo.replaceAll('_', ' ')));
+        return tr;
+      }));
+      if (!h.total) {
+        const celda = crear('td', 'Todavía no hay llamadas registradas.');
+        celda.colSpan = 4;
+        const tr = crear('tr');
+        tr.append(celda);
+        $('historial').append(tr);
+      }
+      $('paginaTexto').textContent = `Página ${h.pagina} de ${h.paginas} (${h.total} llamadas)`;
+      $('btnAnterior').disabled = h.pagina <= 1;
+      $('btnSiguiente').disabled = h.pagina >= h.paginas;
+    }
+
+    async function cargar() {
+      try {
+        const datos = await api('/panel');
+        $('login').hidden = true;
+        $('panel').hidden = false;
+        pintarPanel(datos);
+        await cargarHistorial();
+      } catch (err) {
+        if (token) aviso(err.message);
+        if ($('panel').hidden) mostrarLogin(err.message);
+      }
+    }
+
+    $('login').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('errorLogin').textContent = '';
+      try {
+        const datos = await api('/login', 'POST', { idAgencia: $('idAgencia').value.trim(), password: $('password').value });
+        token = datos.token;
+        sessionStorage.setItem('tokenAgencia', token);
+        $('password').value = '';
+        pagina = 1;
+        await cargar();
+      } catch (err) {
+        $('errorLogin').textContent = err.message;
+      }
+    });
+
+    $('formSala').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      $('btnCrear').disabled = true;
+      try {
+        const clave = $('salaClave').value;
+        const { room, hostKey } = await api('/salas', 'POST', { nombre: $('salaNombre').value, password: clave, salaEspera: $('salaEspera').checked });
+        try {
+          localStorage.setItem('hostkey:' + room, hostKey);
+          if (clave) localStorage.setItem('clave:' + room, clave);
+        } catch {}
+        $('linkInvitado').value = `${location.origin}/${room}`;
+        $('linkHost').value = enlaceHost(room, hostKey, clave);
+        $('abrirSala').href = $('linkHost').value;
+        $('nueva').hidden = false;
+        $('formSala').reset();
+        aviso('Sala creada');
+      } catch (err) {
+        aviso(err.message);
+      }
+      $('btnCrear').disabled = false;
+      await cargar();
+    });
+
+    document.querySelectorAll('[data-copiar]').forEach((b) => {
+      b.onclick = () => copiar($(b.dataset.copiar).value);
+    });
+
+    $('btnActualizar').onclick = cargar;
+    $('btnAnterior').onclick = () => { pagina--; cargarHistorial().catch((err) => aviso(err.message)); };
+    $('btnSiguiente').onclick = () => { pagina++; cargarHistorial().catch((err) => aviso(err.message)); };
+
+    $('btnSalir').onclick = async () => {
+      await api('/logout', 'POST').catch(() => {});
+      mostrarLogin();
+    };
+
+    $('btnCsv').onclick = async () => {
+      try {
+        const url = URL.createObjectURL(await api('/historial.csv'));
+        const a = crear('a');
+        a.href = url;
+        a.download = 'historial.csv';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      } catch (err) {
+        aviso(err.message);
+      }
+    };
+
+    if (token) cargar();
+    else mostrarLogin();
+  </script>
+</body>
+</html>

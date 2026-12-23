@@ -615,6 +615,7 @@
     <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 2H4c-1.1 0-2 .9-2 2v18l4-4h14c1.1 0 2-.9 2-2V4c0-1.1-.9-2-2-2zM6 9h12v2H6V9zm8 5H6v-2h8v2zm4-6H6V6h12v2z"/></symbol>
     <symbol id="i-link" viewBox="0 0 24 24"><path d="M3.9 12c0-1.71 1.39-3.1 3.1-3.1h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-1.9H7c-1.71 0-3.1-1.39-3.1-3.1zM8 13h8v-2H8v2zm9-6h-4v1.9h4c1.71 0 3.1 1.39 3.1 3.1s-1.39 3.1-3.1 3.1h-4V17h4c2.76 0 5-2.24 5-5s-2.24-5-5-5z"/></symbol>
     <symbol id="i-colgar" viewBox="0 0 24 24"><path d="M12 9c-1.6 0-3.15.25-4.6.72v3.1c0 .39-.23.74-.56.9-.98.49-1.87 1.12-2.66 1.85-.18.18-.43.28-.7.28-.28 0-.53-.11-.71-.29L.29 13.08c-.18-.17-.29-.42-.29-.7 0-.28.11-.53.29-.71C3.34 8.78 7.46 7 12 7s8.66 1.78 11.71 4.67c.18.18.29.43.29.71 0 .28-.11.53-.29.71l-2.48 2.48c-.18.18-.43.29-.71.29-.27 0-.52-.11-.7-.28-.79-.74-1.69-1.36-2.67-1.85-.33-.16-.56-.5-.56-.9v-3.1C15.15 9.25 13.6 9 12 9z"/></symbol>
+    <symbol id="i-invitar" viewBox="0 0 24 24"><path d="M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z"/></symbol>
     <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M12 8l-6 6 1.41 1.41L12 10.83l4.59 4.58L18 14z"/></symbol>
     <symbol id="i-enviar" viewBox="0 0 24 24"><path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/></symbol>
     <symbol id="i-cerrar" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
@@ -714,7 +715,7 @@
     </div>
 
     <div id="dockDer">
-      <button type="button" class="cb plano" id="btnCopiar" data-tip="Copiar enlace" aria-label="Copiar enlace"><svg class="ic"><use href="#i-link"/></svg></button>
+      <button type="button" class="cb plano" id="btnInvitacion" data-tip="Copiar invitación" aria-label="Copiar invitación completa"><svg class="ic"><use href="#i-invitar"/></svg></button>
       <button type="button" class="cb plano" id="btnPersonas" data-tip="Participantes" aria-label="Participantes"><svg class="ic"><use href="#i-personas"/></svg><span class="badge" id="badgePersonas">0</span></button>
       <button type="button" class="cb plano" id="btnChat" data-tip="Chat" aria-label="Chat"><svg class="ic"><use href="#i-chat"/></svg></button>
     </div>
@@ -724,6 +725,14 @@
     const videosGrid = document.getElementById('videos');
     const roomId = window.location.pathname.slice(1);
     if (!/^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(roomId)) window.location.href = '/';
+    const datosEnlace = new URLSearchParams(window.location.hash.slice(1));
+    if (datosEnlace.get('host')) {
+      try {
+        localStorage.setItem('hostkey:' + roomId, datosEnlace.get('host'));
+        if (datosEnlace.get('clave')) localStorage.setItem('clave:' + roomId, datosEnlace.get('clave'));
+      } catch {}
+      window.history.replaceState(null, '', window.location.pathname);
+    }
     document.getElementById('nombreSala').textContent = roomId;
 
     const esTelefono = () => window.matchMedia('(max-width: 799px)').matches;
@@ -754,6 +763,7 @@
         }
         inputPassword.style.display = info.protegida ? '' : 'none';
         salaConEspera = !!info.salaEspera;
+        salaProtegida = !!info.protegida;
         return true;
       } catch {
         document.body.innerHTML = '<div class="salida"><h2>Sala no encontrada</h2><p><a href="/">Ir al inicio</a></p></div>';
@@ -763,6 +773,7 @@
 
     let previewStream;
     let salaConEspera = false;
+    let salaProtegida = false;
     let ws = null;
     let saliendo = false;
     let pcPub = null;
@@ -1951,6 +1962,7 @@ btnEntrar.addEventListener('click', async () => {
   credencialesSala = { nombre, password: inputPassword.value };
   obtenerCtxAudio();
   btnEntrar.disabled = true;
+  if (salaConEspera && leerHostKey()) pedirPermisoAvisos();
   previewStream.getTracks().forEach(track => track.stop());
   try {
     const datos = await apiJson('/token', 'POST', {
@@ -2003,6 +2015,32 @@ async function resolverSolicitud(solicitudId, accion) {
   quitarTarjetaEspera(solicitudId);
 }
 
+const solicitudesAvisadas = new Set();
+let permisoPedido = false;
+
+function pedirPermisoAvisos() {
+  if (permisoPedido || !('Notification' in window) || Notification.permission !== 'default') return;
+  permisoPedido = true;
+  try {
+    Notification.requestPermission()?.catch(() => {});
+  } catch {}
+}
+
+function avisarSolicitud({ solicitudId, nombre }) {
+  if (solicitudesAvisadas.has(solicitudId)) return;
+  solicitudesAvisadas.add(solicitudId);
+  reproducirTono(sonidos.espera);
+  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+  try {
+    const aviso = new Notification('Sala de espera', { body: `${nombre} quiere unirse a la reunión`, tag: solicitudId });
+    aviso.onclick = () => {
+      window.focus();
+      aviso.close();
+    };
+  } catch {}
+}
+
+
 async function consultarPendientes() {
   if (consultandoEspera) return;
   consultandoEspera = true;
@@ -2026,7 +2064,7 @@ async function consultarPendientes() {
         tarjeta.append(txt, btns);
         contenedorEspera.appendChild(tarjeta);
         tarjetasEspera.set(p.solicitudId, tarjeta);
-        reproducirTono(sonidos.espera);
+        avisarSolicitud(p);
       }
     });
   } catch {} finally {
@@ -2035,6 +2073,7 @@ async function consultarPendientes() {
 }
 
 function iniciarEsperaAnfitrion() {
+  pedirPermisoAvisos();
   clearInterval(esperaAnfitrionId);
   consultarPendientes();
   esperaAnfitrionId = setInterval(consultarPendientes, 2500);
@@ -2198,6 +2237,28 @@ btnChat.addEventListener('click', () => {
 
 document.getElementById('btnCopiar').addEventListener('click', () => {
   navigator.clipboard.writeText(window.location.href).then(() => mostrarAviso('Enlace copiado'));
+});
+
+function textoInvitacion() {
+  let clave = credencialesSala.password;
+  if (!clave) {
+    try { clave = localStorage.getItem('clave:' + roomId) || ''; } catch {}
+  }
+  const lineas = [
+    'Te invito a una videollamada',
+    '',
+    `Sala: ${document.getElementById('nombreSala').textContent}`,
+    `Enlace: ${window.location.origin}/${roomId}`,
+    `Código: ${roomId}`
+  ];
+  if (salaProtegida) lineas.push(`Contraseña: ${clave || 'pídela al organizador'}`);
+  return lineas.join('\n');
+}
+
+document.getElementById('btnInvitacion').addEventListener('click', () => {
+  navigator.clipboard.writeText(textoInvitacion())
+    .then(() => mostrarAviso('Invitación copiada'))
+    .catch(() => mostrarAviso('No se pudo copiar la invitación'));
 });
 
 async function accionAnfitrion(accion, extra = {}) {

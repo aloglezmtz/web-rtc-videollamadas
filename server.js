@@ -21,7 +21,15 @@ const {
   finalizarSalaEnVivo,
   adjuntarWebSocket
 } = require('./lib/cloudflareRealtime');
-const { router: adminRouter } = require('./routes/admin');
+const {
+  resolverAgencia,
+  datosAgencia,
+  historialDeAgencia,
+  minutosDelMes,
+  salasDeAgencia,
+  cerrarSalaAgencia,
+  historialAgenciaCSV
+} = require('./lib/adminDb');
 const { resolverAgencia } = require('./lib/adminDb');
 const almacen = require('./almacen');
 const { router: roomsRouter, registrarSalaActiva } = require('./routes/rooms');
@@ -127,6 +135,50 @@ async function emitirToken(room, name, esHost) {
   });
 }
 
+async function crearSala({ idAgencia, nombre = '', password = '', salaEspera = false, ip }) {
+  const codigo = codigoSala();
+  const hostKey = crypto.randomBytes(24).toString('hex');
+
+  try {
+    await asegurarSala(codigo);
+  } catch (err) {
+    console.error(err);
+    throw new Error('No se pudo crear la sala');
+  }
+
+  const token = crypto.randomBytes(24).toString('base64url');
+
+  try {
+    const registrada = await registrarSalaActiva({
+      codigo,
+      idAgencia,
+      token,
+      hostKey
+    });
+    if (!registrada) throw new Error('Código de sala duplicado');
+    await almacen.crear(codigo, {
+      nombre: String(nombre).trim().slice(0, 60),
+      passwordHash: password ? await hashClave(password) : null,
+      hostHash: await hashClave(hostKey),
+      salaEspera: salaEspera === true,
+      creada: Date.now()
+    });
+  } catch (err) {
+    console.error('[rooms] Error al registrar en BD:', err);
+    await finalizarSalaEnVivo(codigo).catch(() => {});
+    throw new Error('No se pudo registrar la sala en base de datos');
+  }
+
+  await registrarAuditoria({
+    codigoSala: codigo,
+    tipoEvento: 'SALA_CREADA',
+    detalle: { nombreSala: String(nombre).trim().slice(0, 60), protegida: !!password, salaEspera: salaEspera === true },
+    ipOrigen: ip
+  });
+
+  return { room: codigo, hostKey };
+}
+
 app.post('/api/rooms', async (req, res) => {
   const { nombre = '', password = '', idAgencia, apiKeyAgencia, salaEspera = false } = req.body || {};
   const claveCrear = 'crear:' + req.ip;
@@ -145,47 +197,11 @@ app.post('/api/rooms', async (req, res) => {
     return res.status(ag.status).json({ error: ag.error });
   }
 
-  const codigo = codigoSala();
-  const hostKey = crypto.randomBytes(24).toString('hex');
-
   try {
-    await asegurarSala(codigo);
+    res.json(await crearSala({ idAgencia: ag.idAgencia, nombre, password, salaEspera, ip: req.ip }));
   } catch (err) {
-    console.error(err);
-    return res.status(500).json({ error: 'No se pudo crear la sala' });
+    res.status(500).json({ error: err.message });
   }
-
-  const token = crypto.randomBytes(24).toString('base64url');
-
-  try {
-    const registrada = await registrarSalaActiva({
-      codigo,
-      idAgencia: ag.idAgencia,
-      token,
-      hostKey
-    });
-    if (!registrada) throw new Error('Código de sala duplicado');
-    await almacen.crear(codigo, {
-      nombre: String(nombre).trim().slice(0, 60),
-      passwordHash: password ? await hashClave(password) : null,
-      hostHash: await hashClave(hostKey),
-      salaEspera: salaEspera === true,
-      creada: Date.now()
-    });
-  } catch (err) {
-    console.error('[rooms] Error al registrar en BD:', err);
-    await finalizarSalaEnVivo(codigo).catch(() => {});
-    return res.status(500).json({ error: 'No se pudo registrar la sala en base de datos' });
-  }
-
-  await registrarAuditoria({
-    codigoSala: codigo,
-    tipoEvento: 'SALA_CREADA',
-    detalle: { nombreSala: String(nombre).trim().slice(0, 60), protegida: !!password, salaEspera: salaEspera === true },
-    ipOrigen: req.ip
-  });
-
-  res.json({ room: codigo, hostKey });
 });
 
 app.get('/api/rooms/:codigo/info', asincrono(async (req, res) => {
@@ -457,6 +473,119 @@ app.post('/api/rooms/:codigo/grabacion-subir', asincrono(async (req, res) => {
     duracionSegundos: req.query.duracionSegundos
   });
   await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'GRABACION_NUBE_COMPLETADA', detalle: { archivo, bytes: tamano }, ipOrigen: req.ip });
+  res.json({ ok: true });
+}));
+
+const asincrono = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const SESION_AGENCIA_TTL = 8 * 60 * 60 * 1000;
+const HISTORIAL_POR_PAGINA = 10;
+const sesionesAgencia = new Map();
+const nombresSala = new Map();
+
+const exigirAgencia = asincrono(async (req, res, next) => {
+  const token = String(req.headers.authorization || '').replace(/^Bearer /, '');
+  const sesion = sesionesAgencia.get(token);
+  if (!sesion || sesion.expira < Date.now()) {
+    sesionesAgencia.delete(token);
+    return res.status(401).json({ error: 'Tu sesión expiró, vuelve a entrar' });
+  }
+  const agencia = await datosAgencia(sesion.idAgencia);
+  if (!agencia || !agencia.activa || agencia.huella !== sesion.huella) {
+    sesionesAgencia.delete(token);
+    return res.status(401).json({ error: 'Tu acceso cambió, vuelve a entrar' });
+  }
+  req.agencia = agencia;
+  req.tokenAgencia = token;
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+app.get('/agencia', (req, res) => res.sendFile(path.join(__dirname, 'public/agencia.html')));
+
+app.post('/api/agencia/login', asincrono(async (req, res) => {
+  const { idAgencia, password } = req.body || {};
+  const clave = 'agencia:' + req.ip;
+  if (bloqueado(clave)) {
+    return res.status(429).json({ error: 'Demasiados intentos, espera unos minutos' });
+  }
+  if (typeof idAgencia !== 'string' || !idAgencia.trim() || typeof password !== 'string' || !password) {
+    return res.status(400).json({ error: 'Escribe tu id de agencia y contraseña' });
+  }
+  const ag = await resolverAgencia(idAgencia.trim(), password, { omitirLimite: true });
+  if (!ag.ok) {
+    registrarFallo(clave);
+    return res.status(ag.status).json({ error: ag.error });
+  }
+  const datos = await datosAgencia(ag.idAgencia);
+  for (const [t, s] of sesionesAgencia) {
+    if (s.expira < Date.now()) sesionesAgencia.delete(t);
+  }
+  const token = crypto.randomBytes(32).toString('base64url');
+  sesionesAgencia.set(token, { idAgencia: datos.idAgencia, huella: datos.huella, expira: Date.now() + SESION_AGENCIA_TTL });
+  res.json({ token });
+}));
+
+app.post('/api/agencia/logout', exigirAgencia, (req, res) => {
+  sesionesAgencia.delete(req.tokenAgencia);
+  res.json({ ok: true });
+});
+
+app.get('/api/agencia/panel', exigirAgencia, asincrono(async (req, res) => {
+  const { idAgencia, nombre, limite } = req.agencia;
+  const [usados, activas] = await Promise.all([minutosDelMes(idAgencia), salasDeAgencia(idAgencia)]);
+  const salas = await Promise.all(activas.map(async (s) => {
+    if (!nombresSala.has(s.codigo)) {
+      const info = await almacen.obtener(s.codigo);
+      nombresSala.set(s.codigo, info ? info.nombre : '');
+    }
+    return { ...s, nombre: nombresSala.get(s.codigo) };
+  }));
+  res.json({ nombre, limite, usados, salas });
+}));
+
+app.get('/api/agencia/historial', exigirAgencia, asincrono(async (req, res) => {
+  const filas = await historialDeAgencia(req.agencia.idAgencia);
+  const paginas = Math.max(1, Math.ceil(filas.length / HISTORIAL_POR_PAGINA));
+  const pagina = Math.min(paginas, Math.max(1, parseInt(req.query.pagina, 10) || 1));
+  const inicio = (pagina - 1) * HISTORIAL_POR_PAGINA;
+  res.json({
+    total: filas.length,
+    pagina,
+    paginas,
+    filas: filas.slice(inicio, inicio + HISTORIAL_POR_PAGINA).map(({ codigo, fecha, segundos, motivo }) => ({ codigo, fecha, segundos, motivo }))
+  });
+}));
+
+app.get('/api/agencia/historial.csv', exigirAgencia, asincrono(async (req, res) => {
+  res.attachment('historial.csv');
+  res.send(await historialAgenciaCSV(req.agencia.idAgencia));
+}));
+
+app.post('/api/agencia/salas', exigirAgencia, asincrono(async (req, res) => {
+  const { idAgencia, limite } = req.agencia;
+  const { nombre, password, salaEspera } = req.body || {};
+  if (limite > 0 && (await minutosDelMes(idAgencia)) >= limite) {
+    return res.status(403).json({ error: 'Límite mensual alcanzado' });
+  }
+  res.json(await crearSala({
+    idAgencia,
+    nombre: String(nombre || ''),
+    password: String(password || '').slice(0, 100),
+    salaEspera: salaEspera === true,
+    ip: req.ip
+  }));
+}));
+
+app.post('/api/agencia/salas/:codigo/cerrar', exigirAgencia, asincrono(async (req, res) => {
+  const codigo = req.params.codigo;
+  if (!FORMATO_SALA.test(codigo) || !(await cerrarSalaAgencia(req.agencia.idAgencia, codigo))) {
+    return res.status(404).json({ error: 'Sala no encontrada' });
+  }
+  await almacen.eliminar(codigo);
+  for (const [id, s] of solicitudes) {
+    if (s.room === codigo) solicitudes.delete(id);
+  }
+  await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'SALA_CERRADA_AGENCIA', ipOrigen: req.ip });
   res.json({ ok: true });
 }));
 
