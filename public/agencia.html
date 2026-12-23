@@ -310,6 +310,7 @@
       e.preventDefault();
       $('btnCrear').disabled = true;
       try {
+        const clave = $('salaClave').value;
         const nombre = $('salaNombre').value.trim();
         const { room, hostKey } = await api('/salas', 'POST', { nombre, password: clave, salaEspera: $('salaEspera').checked });
         invitacion = textoInvitacion(room, nombre, clave);
