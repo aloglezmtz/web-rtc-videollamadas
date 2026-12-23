@@ -252,8 +252,18 @@
       pagina = h.pagina;
       $('historial').replaceChildren(...h.filas.map((f) => {
         const tr = crear('tr');
+        const tdSala = crear('td');
+        if (f.nombreSala) {
+          const titulo = crear('strong', f.nombreSala);
+          const sub = crear('div', f.codigo);
+          sub.className = 'suave';
+          sub.style.fontSize = '12px';
+          tdSala.append(titulo, sub);
+        } else {
+          tdSala.append(crear('strong', f.codigo));
+        }
         const fecha = f.fecha ? new Date(f.fecha).toLocaleString('es-MX', { dateStyle: 'medium', timeStyle: 'short' }) : 'Sin fecha';
-        tr.append(crear('td', f.codigo), crear('td', fecha), crear('td', duracion(f.segundos)), crear('td', f.motivo.replaceAll('_', ' ')));
+        tr.append(tdSala, crear('td', fecha), crear('td', duracion(f.segundos)), crear('td', f.motivo.replaceAll('_', ' ')));
         return tr;
       }));
       if (!h.total) {

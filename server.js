@@ -136,6 +136,8 @@ async function emitirToken(room, name, esHost) {
 
 async function crearSala({ idAgencia, nombre = '', password = '', salaEspera = false, ip }) {
   const codigo = codigoSala();
+  const nombreLimpio = String(nombre).trim().slice(0, 60);
+  if (nombreLimpio) nombresSala.set(codigo, nombreLimpio);
   const hostKey = crypto.randomBytes(24).toString('hex');
 
   try {
@@ -550,7 +552,7 @@ app.get('/api/agencia/historial', exigirAgencia, asincrono(async (req, res) => {
     total: filas.length,
     pagina,
     paginas,
-    filas: filas.slice(inicio, inicio + HISTORIAL_POR_PAGINA).map(({ codigo, fecha, segundos, motivo }) => ({ codigo, fecha, segundos, motivo }))
+    filas: filas.slice(inicio, inicio + HISTORIAL_POR_PAGINA).map(({ codigo, nombreSala, fecha, segundos, motivo }) => ({ codigo, nombreSala, fecha, segundos, motivo }))
   });
 }));
 
