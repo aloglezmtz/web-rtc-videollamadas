@@ -9,6 +9,7 @@ try {
   if (err.code !== 'ENOENT' && err.code !== 'MODULE_NOT_FOUND') throw err;
 }
 
+const { router: adminRouter } = require('./routes/admin');
 const express = require('express');
 const crypto = require('crypto');
 const http = require('http');
@@ -61,7 +62,6 @@ app.use('/api/rooms', roomsRouter);
 app.use(express.json());
 app.use(express.static('public'));
 
-app.use('/api/admin', adminRouter);
 const { router: adminRouter } = require('./routes/admin');
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public/admin.html')));
 
