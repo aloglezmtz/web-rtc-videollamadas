@@ -475,7 +475,6 @@ app.post('/api/rooms/:codigo/grabacion-subir', asincrono(async (req, res) => {
   res.json({ ok: true });
 }));
 
-const asincrono = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 const SESION_AGENCIA_TTL = 8 * 60 * 60 * 1000;
 const HISTORIAL_POR_PAGINA = 10;
 const sesionesAgencia = new Map();
