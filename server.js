@@ -58,6 +58,8 @@ const asincrono = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)
 
 
 app.use('/api/rooms', roomsRouter);
+app.use('/api/admin', adminRouter);
+
 
 app.use(express.json());
 app.use(express.static('public'));
