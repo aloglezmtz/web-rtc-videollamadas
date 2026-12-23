@@ -62,6 +62,7 @@ app.use(express.json());
 app.use(express.static('public'));
 
 app.use('/api/admin', adminRouter);
+const { router: adminRouter } = require('./routes/admin');
 app.get('/admin', (req, res) => res.sendFile(path.join(__dirname, 'public/admin.html')));
 
 function codigoSala() {
