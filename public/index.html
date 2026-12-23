@@ -37,6 +37,16 @@
     .interruptor input:checked + .pista::after { transform: translateX(18px); }
     .interruptor input:focus-visible + .pista { outline: 2px solid var(--acento); outline-offset: 2px; }
     #error { min-height: 18px; font-size: 13px; color: var(--peligro); }
+        #creada { display: none; flex-direction: column; gap: 12px; }
+    #inicio.lista #creada { display: flex; }
+    #inicio.lista > :not(h1, #creada, .pie) { display: none; }
+    .acciones { display: flex; flex-wrap: wrap; gap: 8px; }
+    .acciones button { flex: 1; }
+    #btnEntrar { background: var(--acento); border-color: transparent; font-weight: 600; }
+    #btnEntrar:hover { background: #7f9cff; }
+    #invitacionManual { width: 100%; padding: 12px 14px; border: 1px solid var(--borde); border-radius: 10px; background: var(--panel-2); color: var(--texto); font: inherit; font-size: 14px; resize: vertical; }
+    .pie { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
+    .pie a { padding: 7px 16px; border: 1px solid var(--borde); border-radius: 999px; background: var(--panel-2); color: var(--suave); font-size: 12px; text-decoration: none; }
   </style>
 </head>
 <body>
@@ -59,8 +69,22 @@
       <input id="inputCodigo" type="text" placeholder="Código o enlace (abc-defg-hij)">
       <button id="btnUnirse">Unirse</button>
     </div>
-    <p id="error"></p>
-    <a href="/admin" style="align-self:center;margin-top:4px;padding:7px 16px;border:1px solid var(--borde);border-radius:999px;background:var(--panel-2);color:var(--suave);font-size:12px;text-decoration:none">Panel de administración</a>
+        <p id="error"></p>
+    <div id="creada">
+      <p>Tu sala está lista. Comparte la invitación antes de entrar.</p>
+      <div class="union"><input id="linkInvitado" type="text" aria-label="Enlace de invitado" readonly></div>
+      <div class="acciones">
+        <button type="button" id="btnCopiarEnlace">Copiar enlace</button>
+        <button type="button" id="btnCopiarInvitacion">Copiar invitación</button>
+      </div>
+      <textarea id="invitacionManual" rows="6" aria-label="Texto para copiar" readonly hidden></textarea>
+      <p id="estadoCopia" role="status"></p>
+      <button type="button" id="btnEntrar">Entrar a la sala</button>
+    </div>
+    <div class="pie">
+      <a href="/agencia">Portal de agencias</a>
+      <a href="/admin">Panel de administración</a>
+    </div>
   </div>
 
 
@@ -74,6 +98,43 @@
 
     // Recuerda solo el id de la agencia (la clave nunca se guarda en el navegador)
     try { inputAgencia.value = localStorage.getItem('agencia:id') || ''; } catch (err) {}
+        function textoInvitacion(room, nombre, clave) {
+      return [
+        'Invitación a videollamada',
+        '',
+        nombre ? `Sala: ${nombre}` : null,
+        `Enlace: ${location.origin}/${room}`,
+        `Código: ${room}`,
+        clave ? `Contraseña: ${clave}` : null
+      ].filter((linea) => linea !== null).join('\n');
+    }
+
+    async function copiar(texto, boton, confirmacion) {
+      const manual = document.getElementById('invitacionManual');
+      const estado = document.getElementById('estadoCopia');
+      const etiqueta = boton.dataset.etiqueta || (boton.dataset.etiqueta = boton.textContent);
+      try {
+        await navigator.clipboard.writeText(texto);
+        manual.hidden = true;
+        estado.textContent = confirmacion;
+        boton.textContent = confirmacion + ' ✓';
+        setTimeout(() => { boton.textContent = etiqueta; }, 2000);
+      } catch (err) {
+        manual.value = texto;
+        manual.hidden = false;
+        manual.select();
+        estado.textContent = 'No se pudo copiar. Copia el texto seleccionado.';
+      }
+    }
+
+    function mostrarSalaCreada(room, nombre, clave) {
+      const enlace = `${location.origin}/${room}`;
+      document.getElementById('linkInvitado').value = enlace;
+      document.getElementById('btnCopiarEnlace').onclick = (e) => copiar(enlace, e.currentTarget, 'Enlace copiado');
+      document.getElementById('btnCopiarInvitacion').onclick = (e) => copiar(textoInvitacion(room, nombre, clave), e.currentTarget, 'Invitación copiada');
+      document.getElementById('btnEntrar').onclick = () => { window.location.href = '/' + room; };
+      document.getElementById('inicio').classList.add('lista');
+    }
 
     btnNueva.addEventListener('click', async () => {
       const idAgencia = inputAgencia.value.trim();
@@ -84,6 +145,9 @@
       }
       btnNueva.disabled = true;
       error.textContent = '';
+      const nombre = document.getElementById('inputNombre').value.trim();
+      const clave = document.getElementById('inputPassword').value;
+
       try {
         const resp = await fetch('/api/rooms', {
           method: 'POST',
@@ -106,7 +170,7 @@
           localStorage.setItem('hostkey:' + datos.room, datos.hostKey);
           if (idAgencia) localStorage.setItem('agencia:id', idAgencia);
         } catch (err) {}
-        window.location.href = '/' + datos.room;
+        mostrarSalaCreada(datos.room, nombre, clave);
       } catch (err) {
         error.textContent = err.message;
         btnNueva.disabled = false;
