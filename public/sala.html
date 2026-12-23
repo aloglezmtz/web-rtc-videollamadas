@@ -715,6 +715,7 @@
     </div>
 
     <div id="dockDer">
+      <button type="button" class="cb plano" id="btnCopiar" data-tip="Copiar enlace" aria-label="Copiar enlace"><svg class="ic"><use href="#i-link"/></svg></button>
       <button type="button" class="cb plano" id="btnInvitacion" data-tip="Copiar invitación" aria-label="Copiar invitación completa"><svg class="ic"><use href="#i-invitar"/></svg></button>
       <button type="button" class="cb plano" id="btnPersonas" data-tip="Participantes" aria-label="Participantes"><svg class="ic"><use href="#i-personas"/></svg><span class="badge" id="badgePersonas">0</span></button>
       <button type="button" class="cb plano" id="btnChat" data-tip="Chat" aria-label="Chat"><svg class="ic"><use href="#i-chat"/></svg></button>
@@ -2235,7 +2236,7 @@ btnChat.addEventListener('click', () => {
   if (chatPanel.classList.contains('abierto')) chatInput.focus();
 });
 
-document.getElementById('btnCopiar').addEventListener('click', () => {
+document.getElementById('btnCopiar')?.addEventListener('click', () => {
   navigator.clipboard.writeText(window.location.href).then(() => mostrarAviso('Enlace copiado'));
 });
 
@@ -2255,7 +2256,7 @@ function textoInvitacion() {
   return lineas.join('\n');
 }
 
-document.getElementById('btnInvitacion').addEventListener('click', () => {
+document.getElementById('btnInvitacion')?.addEventListener('click', () => {
   navigator.clipboard.writeText(textoInvitacion())
     .then(() => mostrarAviso('Invitación copiada'))
     .catch(() => mostrarAviso('No se pudo copiar la invitación'));
