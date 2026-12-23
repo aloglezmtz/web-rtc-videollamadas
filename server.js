@@ -30,7 +30,6 @@ const {
   cerrarSalaAgencia,
   historialAgenciaCSV
 } = require('./lib/adminDb');
-const { resolverAgencia } = require('./lib/adminDb');
 const almacen = require('./almacen');
 const { router: roomsRouter, registrarSalaActiva } = require('./routes/rooms');
 const {
