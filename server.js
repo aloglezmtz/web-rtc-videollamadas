@@ -56,9 +56,8 @@ const FORMATO_SALA = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
 const asincrono = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
-
-app.use('/api/rooms', roomsRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/rooms', roomsRouter);
 
 
 app.use(express.json());
