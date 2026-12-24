@@ -1648,7 +1648,10 @@
                   objetivo.p.suscripciones[objetivo.trackName] = t.mid;
                   objetivo.p.mids[t.mid] = objetivo.trackName;
                   objetivo.p.subIndividual = false;
+                  const pendiente = tracksPendientesPorMid.get(t.mid);
+                  if (pendiente) adjuntarTrackRemoto(t.mid, pendiente);
                 }
+
               });
               if (res.requiresImmediateRenegotiation && res.sessionDescription) {
                 await pcSub.setRemoteDescription(res.sessionDescription);
@@ -1700,893 +1703,893 @@
         if (track.kind === 'audio') monitorearAudio(dueño.identity, track);
       }
       async function prepararSfu() {
-  const datosIce = await apiJson('/api/rooms/sfu/ice-servers');
-  const iceServers = (datosIce.iceServers || []).map((srv) => {
-    const urls = [].concat(srv.urls || []).filter((u) => !/:53(\?|$)/.test(u));
-    return { ...srv, urls };
-  }).filter((srv) => srv.urls.length);
-  console.log('[ICE] servidores:', JSON.stringify(iceServers.map((x) => x.urls)));
-  const pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
-  pcPub = pc;
-  pcSub = pc;
-  vigilarPc(pc, 'pc');
-  iniciarMonitorCalidad();
-  pc.ontrack = (ev) => {
-    console.log('[SFU sub] ontrack mid=', ev.transceiver.mid, ev.track.kind);
-    adjuntarTrackRemoto(ev.transceiver.mid, ev.track);
-  };
+        const datosIce = await apiJson('/api/rooms/sfu/ice-servers');
+        const iceServers = (datosIce.iceServers || []).map((srv) => {
+          const urls = [].concat(srv.urls || []).filter((u) => !/:53(\?|$)/.test(u));
+          return { ...srv, urls };
+        }).filter((srv) => srv.urls.length);
+        console.log('[ICE] servidores:', JSON.stringify(iceServers.map((x) => x.urls)));
+        const pc = new RTCPeerConnection({ iceServers, bundlePolicy: 'max-bundle' });
+        pcPub = pc;
+        pcSub = pc;
+        vigilarPc(pc, 'pc');
+        iniciarMonitorCalidad();
+        pc.ontrack = (ev) => {
+          console.log('[SFU sub] ontrack mid=', ev.transceiver.mid, ev.track.kind);
+          adjuntarTrackRemoto(ev.transceiver.mid, ev.track);
+        };
 
-  const sesion = await apiJson('/api/rooms/sfu/sessions', 'POST');
-  pubSessionId = sesion.sessionId;
-  subSessionId = sesion.sessionId;
-  console.log('[SFU] sessionId (publica y suscribe):', pubSessionId);
-}
+        const sesion = await apiJson('/api/rooms/sfu/sessions', 'POST');
+        pubSessionId = sesion.sessionId;
+        subSessionId = sesion.sessionId;
+        console.log('[SFU] sessionId (publica y suscribe):', pubSessionId);
+      }
 
-function limpiarParaReconexion() {
-  generacionPc++;
-  clearInterval(pingId);
-  [...monitoresVoz.keys()].filter((clave) => clave !== 'local').forEach(detenerMonitorAudio);
-  participantes.clear();
-  midsPorCerrar.clear();
-  document.querySelectorAll('.tile').forEach((t) => t.remove());
-  fijadoId = null;
-  actualizarContador();
-  Object.keys(transceiversPub).forEach((k) => { delete transceiversPub[k]; });
-  const anterior = pcPub;
-  pcPub = null;
-  pcSub = null;
-  anterior?.close();
-  colaPub = Promise.resolve();
-  reintentosSub = 0;
-  yo = null;
-}
-
-function mostrarBannerRed(texto) {
-  const banner = document.getElementById('bannerRed');
-  banner.querySelector('.txt').textContent = texto;
-  banner.hidden = false;
-}
-
-function iniciarLatidoWs() {
-  clearInterval(pingId);
-  ultimoPong = Date.now();
-  pingId = setInterval(() => {
-    if (saliendo || reconectando) return;
-    if (!ws || ws.readyState !== 1) {
-      reconectarWs();
-      return;
+    function limpiarParaReconexion() {
+      generacionPc++;
+      clearInterval(pingId);
+      [...monitoresVoz.keys()].filter((clave) => clave !== 'local').forEach(detenerMonitorAudio);
+      participantes.clear();
+      midsPorCerrar.clear();
+      document.querySelectorAll('.tile').forEach((t) => t.remove());
+      fijadoId = null;
+      actualizarContador();
+      Object.keys(transceiversPub).forEach((k) => { delete transceiversPub[k]; });
+      const anterior = pcPub;
+      pcPub = null;
+      pcSub = null;
+      anterior?.close();
+      colaPub = Promise.resolve();
+      reintentosSub = 0;
+      yo = null;
     }
-    if (Date.now() - ultimoPong > 20000) {
-      try { ws.close(); } catch {}
-      reconectarWs();
-      return;
-    }
-    ws.send(JSON.stringify({ tipo: 'ping' }));
-  }, 8000);
-}
 
-async function reconectarWs() {
-  if (reconectando || saliendo) return;
-  reconectando = true;
-  clearInterval(pingId);
-  mostrarBannerRed('Reconectando...');
-  const esperas = [1000, 2000, 4000, 8000];
-  for (let intento = 0; intento < 12 && !saliendo; intento++) {
-    await new Promise((resolver) => setTimeout(resolver, esperas[Math.min(intento, esperas.length - 1)]));
-    if (saliendo) break;
-    try {
-      const datos = await apiJson('/token', 'POST', {
-        room: roomId,
-        name: credencialesSala.nombre,
-        password: credencialesSala.password,
-        hostKey: leerHostKey()
-      });
-      let acceso = datos;
-      if (datos.enEspera) {
-        mostrarBannerRed('Esperando a que el anfitrión te deje volver a entrar...');
-        acceso = await esperarAdmision(datos.solicitudId);
-        if (!acceso) {
-          reconectando = false;
-          salirConMotivo(4);
+    function mostrarBannerRed(texto) {
+      const banner = document.getElementById('bannerRed');
+      banner.querySelector('.txt').textContent = texto;
+      banner.hidden = false;
+    }
+
+    function iniciarLatidoWs() {
+      clearInterval(pingId);
+      ultimoPong = Date.now();
+      pingId = setInterval(() => {
+        if (saliendo || reconectando) return;
+        if (!ws || ws.readyState !== 1) {
+          reconectarWs();
           return;
         }
-      } else {
-        acceso = datos;
-      }
-      sfuToken = acceso.sfuToken || '';
-      await conectarSala(acceso.token, true);
-      reconectando = false;
-      return;
-    } catch (err) {
-      console.warn(`[ws] reconexión ${intento + 1} falló (${err.status || 'sin status'}):`, err.message);
-      if (err.status === 404) {
-        reconectando = false;
-        salirConMotivo(5);
-        return;
-      }
-      if (err.status === 401) break;
-    }
-  }
-  reconectando = false;
-  if (!saliendo) mostrarBannerRed('No se pudo reconectar. Recarga la página para volver a entrar.');
-}
-
-async function conectarSala(ticket, reconexion = false) {
-  if (reconexion) limpiarParaReconexion();
-  await prepararSfu();
-  if (!reconexion) streamLocal = await pedirMedios(selCamara.value, selMic.value);
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const socket = new WebSocket(`${proto}//${window.location.host}/ws?ticket=${encodeURIComponent(ticket)}`);
-  ws = socket;
-
-  socket.onmessage = async (ev) => {
-    if (ws !== socket) return;
-    const msg = JSON.parse(ev.data);
-    if (msg.tipo === 'bienvenida') {
-      yo = msg.yo;
-      participantes.set(yo.identity, { ...yo, suscripciones: {}, mids: {} });
-      const tileLocal = obtenerTile(yo.identity, yo.name + ' (tú)' + (yo.host ? ' - anfitrión' : ''), { local: true, espejo: true, base: yo.name });
-      tileLocal.querySelector('video').srcObject = new MediaStream(streamLocal.getVideoTracks());
-      pintarParticipante(yo);
-      iniciarMonitorMicLocal();
-      if (pantallaActiva && streamPantalla) {
-        const tilePantalla = obtenerTile(yo.identity + '-pantalla', 'Pantalla de ' + yo.name, { local: true, pantalla: true });
-        tilePantalla.querySelector('video').srcObject = streamPantalla;
-      }
-
-      if (yo.host) {
-        document.getElementById('acciones').hidden = false;
-        document.getElementById('btnGrabar').hidden = !navigator.mediaDevices?.getDisplayMedia;
-        if (salaConEspera) iniciarEsperaAnfitrion();
-      }
-
-      (msg.participantes || []).forEach((p) => {
-        participantes.set(p.identity, { ...p, suscripciones: {}, mids: {} });
-        pintarParticipante(p);
-      });
-
-      if (reconexion) enviarEstado();
-
-      lobby.style.display = 'none';
-      document.getElementById('bannerRed').hidden = true;
-      if (!reconexion) iniciarReloj();
-      iniciarLatidoWs();
-      reconectando = false;
-
-      const entradas = entradasLocales();
-      if (entradas.length) await publicarTracksLocales(entradas);
-      await sincronizarSuscripciones();
-    } else if (msg.tipo === 'participante-entro') {
-      const p = { ...msg.participante, suscripciones: {}, mids: {} };
-      participantes.set(p.identity, p);
-      pintarParticipante(p);
-      reproducirTono(sonidos.entra);
-    } else if (msg.tipo === 'tracks-actualizados') {
-      const p = participantes.get(msg.identity);
-      if (p) {
-        if (p.pubSessionId && p.pubSessionId !== msg.pubSessionId) {
-          Object.keys(p.suscripciones).forEach((n) => soltarSuscripcion(p, n));
-          quitarTile(p.identity + '-pantalla');
+        if (Date.now() - ultimoPong > 20000) {
+          try { ws.close(); } catch {}
+          reconectarWs();
+          return;
         }
-        p.pubSessionId = msg.pubSessionId;
-        p.tracks = msg.tracks || {};
-        console.log('[WS] tracks-actualizados de', msg.identity, 'sessionId remoto=', msg.pubSessionId, 'propio=', pubSessionId);
-        await sincronizarSuscripciones();
-      }
-    } else if (msg.tipo === 'estado-actualizado') {
-      const p = participantes.get(msg.identity);
-      if (p) {
-        if (msg.mano && !p.mano) mostrarAviso(`${msg.name} levantó la mano`);
-        p.mic = msg.mic;
-        p.cam = msg.cam;
-        p.mano = msg.mano;
-        pintarParticipante(p);
-        await sincronizarSuscripciones();
-      }
-    } else if (msg.tipo === 'participante-salio') {
-      const p = participantes.get(msg.identity);
-      if (p) Object.keys(p.suscripciones).forEach((n) => soltarSuscripcion(p, n));
-      participantes.delete(msg.identity);
-      detenerMonitorAudio(msg.identity);
-      quitarTile(msg.identity);
-      quitarTile(msg.identity + '-pantalla');
-      pintarLista();
-      await sincronizarSuscripciones();
-    } else if (msg.tipo === 'chat') {
-      agregarMensaje(msg.name, msg.texto, false);
-    } else if (msg.tipo === 'emoji') {
-      lanzarEmojiFlotante(msg.emoji, msg.name);
-    } else if (msg.tipo === 'pong') {
-      ultimoPong = Date.now();
-    } else if (msg.tipo === 'orden-silenciar') {
-      aplicarMic(false);
-      mostrarAviso('El anfitrión silenció tu micrófono');
-    } else if (msg.tipo === 'orden-expulsar') {
-      salirConMotivo(4);
-    } else if (msg.tipo === 'orden-finalizar') {
-      salirConMotivo(5);
+        ws.send(JSON.stringify({ tipo: 'ping' }));
+      }, 8000);
     }
-  };
 
-  socket.onclose = (ev) => {
-    if (ws !== socket || saliendo || ev.code === 4000 || ev.code === 4004 || ev.code === 4005) return;
-    reconectarWs();
-  };
-}
-
-const cajaEntrada = document.getElementById('cajaEntrada');
-const cajaEspera = document.getElementById('cajaEspera');
-let esperaTimer;
-
-function mostrarEspera(estado) {
-  const rechazado = estado === 'rechazado';
-  cajaEntrada.hidden = estado === 'pendiente' || rechazado;
-  cajaEspera.hidden = estado === 'ninguna';
-  document.getElementById('ruedaEspera').hidden = rechazado;
-  document.getElementById('tituloEspera').textContent = rechazado
-    ? 'El anfitrión no te permitió entrar'
-    : 'Esperando a que el anfitrión te deje entrar...';
-  document.getElementById('textoEspera').textContent = rechazado
-    ? 'Puedes volver al inicio e intentarlo de nuevo con otro código.'
-    : 'Te avisaremos en cuanto te admita. No cierres esta ventana.';
-  document.getElementById('btnCancelarEspera').hidden = rechazado;
-  document.getElementById('linkInicio').hidden = !rechazado;
-}
-
-document.getElementById('btnCancelarEspera').addEventListener('click', () => {
-  clearTimeout(esperaTimer);
-  window.location.href = '/';
-});
-
-function esperarAdmision(solicitudId) {
-  mostrarEspera('pendiente');
-  return new Promise((resolver, rechazar) => {
-    const consultar = async () => {
-      try {
-        const resp = await fetch(`/api/rooms/${roomId}/espera/${solicitudId}`);
-        const datos = await resp.json();
-        if (resp.status === 404) return rechazar(new Error(datos.error));
-        if (resp.ok && datos.estado === 'admitido') return resolver(datos);
-        if (resp.ok && datos.estado === 'rechazado') {
-          mostrarEspera('rechazado');
-          return resolver(null);
+    async function reconectarWs() {
+      if (reconectando || saliendo) return;
+      reconectando = true;
+      clearInterval(pingId);
+      mostrarBannerRed('Reconectando...');
+      const esperas = [1000, 2000, 4000, 8000];
+      for (let intento = 0; intento < 12 && !saliendo; intento++) {
+        await new Promise((resolver) => setTimeout(resolver, esperas[Math.min(intento, esperas.length - 1)]));
+        if (saliendo) break;
+        try {
+          const datos = await apiJson('/token', 'POST', {
+            room: roomId,
+            name: credencialesSala.nombre,
+            password: credencialesSala.password,
+            hostKey: leerHostKey()
+          });
+          let acceso = datos;
+          if (datos.enEspera) {
+            mostrarBannerRed('Esperando a que el anfitrión te deje volver a entrar...');
+            acceso = await esperarAdmision(datos.solicitudId);
+            if (!acceso) {
+              reconectando = false;
+              salirConMotivo(4);
+              return;
+            }
+          } else {
+            acceso = datos;
+          }
+          sfuToken = acceso.sfuToken || '';
+          await conectarSala(acceso.token, true);
+          reconectando = false;
+          return;
+        } catch (err) {
+          console.warn(`[ws] reconexión ${intento + 1} falló (${err.status || 'sin status'}):`, err.message);
+          if (err.status === 404) {
+            reconectando = false;
+            salirConMotivo(5);
+            return;
+          }
+          if (err.status === 401) break;
         }
-      } catch {}
-      esperaTimer = setTimeout(consultar, 2500);
-    };
-    consultar();
-  });
-}
-
-btnEntrar.addEventListener('click', async () => {
-  const nombre = inputNombre.value.trim() || 'Invitado';
-  credencialesSala = { nombre, password: inputPassword.value };
-  obtenerCtxAudio();
-  btnEntrar.disabled = true;
-  if (salaConEspera && leerHostKey()) pedirPermisoAvisos();
-  previewStream.getTracks().forEach(track => track.stop());
-  try {
-    const datos = await apiJson('/token', 'POST', {
-      room: roomId,
-      name: nombre,
-      password: inputPassword.value,
-      hostKey: leerHostKey()
-    });
-    let acceso = datos;
-    if (datos.enEspera) {
-      acceso = await esperarAdmision(datos.solicitudId);
-      if (!acceso) return;
-    }
-    sfuToken = acceso.sfuToken || '';
-    await conectarSala(acceso.token);
-  } catch (err) {
-    alert('No se pudo entrar a la sala: ' + err.message);
-    mostrarEspera('ninguna');
-    btnEntrar.disabled = false;
-    init();
-  }
-});
-
-const contenedorEspera = document.getElementById('esperaAnfitrion');
-const tarjetasEspera = new Map();
-let esperaAnfitrionId;
-let consultandoEspera = false;
-
-function crearBoton(texto, accion) {
-  const boton = document.createElement('button');
-  boton.textContent = texto;
-  boton.addEventListener('click', accion);
-  return boton;
-}
-
-function quitarTarjetaEspera(id) {
-  tarjetasEspera.get(id)?.remove();
-  tarjetasEspera.delete(id);
-}
-
-async function resolverSolicitud(solicitudId, accion) {
-  tarjetasEspera.get(solicitudId)?.querySelectorAll('button').forEach((b) => { b.disabled = true; });
-  try {
-    await apiJson(`/api/rooms/${roomId}/espera/resolver`, 'POST', {
-      hostKey: leerHostKey(), solicitudId, accion
-    });
-  } catch (e) {
-    mostrarAviso(e.message);
-  }
-  quitarTarjetaEspera(solicitudId);
-}
-
-const solicitudesAvisadas = new Set();
-let permisoPedido = false;
-
-function pedirPermisoAvisos() {
-  if (permisoPedido || !('Notification' in window) || Notification.permission !== 'default') return;
-  permisoPedido = true;
-  try {
-    Notification.requestPermission()?.catch(() => {});
-  } catch {}
-}
-
-function avisarSolicitud({ solicitudId, nombre }) {
-  if (solicitudesAvisadas.has(solicitudId)) return;
-  solicitudesAvisadas.add(solicitudId);
-  reproducirTono(sonidos.espera);
-  if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
-  try {
-    const aviso = new Notification('Sala de espera', { body: `${nombre} quiere unirse a la reunión`, tag: solicitudId });
-    aviso.onclick = () => {
-      window.focus();
-      aviso.close();
-    };
-  } catch {}
-}
-
-
-async function consultarPendientes() {
-  if (consultandoEspera) return;
-  consultandoEspera = true;
-  try {
-    const { pendientes } = await apiJson(`/api/rooms/${roomId}/espera/pendientes`, 'POST', { hostKey: leerHostKey() });
-    const vigentes = new Set(pendientes.map((p) => p.solicitudId));
-    tarjetasEspera.forEach((_t, id) => { if (!vigentes.has(id)) quitarTarjetaEspera(id); });
-    pendientes.forEach((p) => {
-      if (!tarjetasEspera.has(p.solicitudId)) {
-        const tarjeta = document.createElement('div');
-        tarjeta.className = 'solicitud';
-        const txt = document.createElement('p');
-        const b = document.createElement('b');
-        b.textContent = p.nombre;
-        txt.append(b, ' quiere unirse a la reunión');
-        const btns = document.createElement('div');
-        btns.className = 'botones';
-        const btnAdmitir = crearBoton('Admitir', () => resolverSolicitud(p.solicitudId, 'admitir'));
-        btnAdmitir.classList.add('admitir');
-        btns.append(crearBoton('Rechazar', () => resolverSolicitud(p.solicitudId, 'rechazar')), btnAdmitir);
-        tarjeta.append(txt, btns);
-        contenedorEspera.appendChild(tarjeta);
-        tarjetasEspera.set(p.solicitudId, tarjeta);
-        avisarSolicitud(p);
       }
-    });
-  } catch {} finally {
-    consultandoEspera = false;
-  }
-}
-
-function iniciarEsperaAnfitrion() {
-  pedirPermisoAvisos();
-  clearInterval(esperaAnfitrionId);
-  consultarPendientes();
-  esperaAnfitrionId = setInterval(consultarPendientes, 2500);
-}
-const btnMic = document.getElementById('btnMic');
-const btnCamara = document.getElementById('btnCamara');
-const btnPantalla = document.getElementById('btnPantalla');
-const btnMano = document.getElementById('btnMano');
-const btnEmojis = document.getElementById('btnEmojis');
-const barraEmojis = document.getElementById('barraEmojis');
-const capaEmojis = document.getElementById('capaEmojis');
-
-function enviarEstado() {
-  if (ws && ws.readyState === 1) {
-    ws.send(JSON.stringify({ tipo: 'estado', mic: micActivo, cam: camActiva, mano: manoPropia }));
-  }
-  if (yo) {
-    const local = participantes.get(yo.identity);
-    if (local) {
-      local.mic = micActivo;
-      local.cam = camActiva;
-      local.mano = manoPropia;
-      pintarParticipante(local);
+      reconectando = false;
+      if (!saliendo) mostrarBannerRed('No se pudo reconectar. Recarga la página para volver a entrar.');
     }
-  }
-}
 
-function aplicarMic(estado) {
-  micActivo = estado;
-  streamLocal?.getAudioTracks().forEach((t) => { t.enabled = micActivo; });
-  cambiarIcono(btnMic, micActivo ? 'i-mic' : 'i-mic-off', micActivo ? 'Silenciar micrófono' : 'Activar micrófono');
-  btnMic.classList.toggle('activo', !micActivo);
-  enviarEstado();
-}
+    async function conectarSala(ticket, reconexion = false) {
+      if (reconexion) limpiarParaReconexion();
+      await prepararSfu();
+      if (!reconexion) streamLocal = await pedirMedios(selCamara.value, selMic.value);
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const socket = new WebSocket(`${proto}//${window.location.host}/ws?ticket=${encodeURIComponent(ticket)}`);
+      ws = socket;
 
-btnMic.addEventListener('click', () => aplicarMic(!micActivo));
-
-btnCamara.addEventListener('click', () => {
-  camActiva = !camActiva;
-  streamLocal?.getVideoTracks().forEach((t) => { t.enabled = camActiva; });
-  cambiarIcono(btnCamara, camActiva ? 'i-cam' : 'i-cam-off', camActiva ? 'Apagar cámara' : 'Encender cámara');
-  btnCamara.classList.toggle('activo', !camActiva);
-  enviarEstado();
-});
-
-btnPantalla.addEventListener('click', async () => {
-  if (!pantallaActiva) {
-    try {
-      streamPantalla = await navigator.mediaDevices.getDisplayMedia({
-        video: { width: { max: 1280 }, height: { max: 720 }, frameRate: { max: 15 } },
-        audio: false
-      });
-      const track = streamPantalla.getVideoTracks()[0];
-      track.onended = () => { if (pantallaActiva) btnPantalla.click(); };
-      pantallaActiva = true;
-      btnPantalla.classList.add('sel');
-      const tile = obtenerTile(yo.identity + '-pantalla', 'Pantalla de ' + yo.name, { local: true, pantalla: true });
-      tile.querySelector('video').srcObject = streamPantalla;
-      await publicarTracksLocales([{ trackName: 'screen', track, maxBitrate: 1_500_000 }]);
-    } catch {}
-  } else {
-    pantallaActiva = false;
-    btnPantalla.classList.remove('sel');
-    streamPantalla?.getTracks().forEach((t) => t.stop());
-    quitarTile(yo.identity + '-pantalla');
-    await cerrarTracksLocales(['screen']);
-  }
-});
-
-function lanzarEmojiFlotante(emoji, nombre) {
-  const el = document.createElement('div');
-  el.className = 'emoji-flotante';
-  el.style.left = (15 + Math.random() * 70) + '%';
-  const iconoEl = document.createElement('span');
-  iconoEl.className = 'icono';
-  iconoEl.textContent = emoji;
-  const autor = document.createElement('span');
-  autor.className = 'autor';
-  autor.textContent = nombre;
-  el.append(iconoEl, autor);
-  capaEmojis.appendChild(el);
-  setTimeout(() => el.remove(), 2900);
-}
-
-btnMano.addEventListener('click', () => {
-  manoPropia = !manoPropia;
-  btnMano.classList.toggle('sel', manoPropia);
-  cambiarIcono(btnMano, 'i-mano', manoPropia ? 'Bajar la mano' : 'Levantar la mano');
-  enviarEstado();
-});
-
-btnEmojis.addEventListener('click', () => barraEmojis.classList.toggle('abierto'));
-barraEmojis.querySelectorAll('button[data-emoji]').forEach((b) => {
-  b.addEventListener('click', () => {
-    const emoji = b.dataset.emoji;
-    lanzarEmojiFlotante(emoji, yo?.name || 'Tú');
-    if (ws && ws.readyState === 1) ws.send(JSON.stringify({ tipo: 'emoji', emoji }));
-    barraEmojis.classList.remove('abierto');
-  });
-});
-
-const chatPanel = document.getElementById('chat');
-const personasPanel = document.getElementById('personas');
-const btnChat = document.getElementById('btnChat');
-const btnPersonas = document.getElementById('btnPersonas');
-const mensajes = document.getElementById('mensajes');
-const chatInput = document.getElementById('chatInput');
-
-function marcarPaneles() {
-  btnChat.classList.toggle('sel', chatPanel.classList.contains('abierto'));
-  btnPersonas.classList.toggle('sel', personasPanel.classList.contains('abierto'));
-}
-
-document.querySelectorAll('[data-cerrar]').forEach((b) => {
-  b.addEventListener('click', () => {
-    document.getElementById(b.dataset.cerrar).classList.remove('abierto');
-    marcarPaneles();
-  });
-});
-
-function agregarMensaje(nombre, texto, propio) {
-  const item = document.createElement('div');
-  item.className = 'mensaje' + (propio ? ' propio' : '');
-  const cab = document.createElement('div');
-  cab.className = 'cab';
-  const autor = document.createElement('b');
-  autor.textContent = propio ? 'Tú' : nombre;
-  const hora = document.createElement('time');
-  hora.textContent = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
-  cab.append(autor, hora);
-  const cuerpo = document.createElement('p');
-  cuerpo.textContent = texto;
-  item.append(cab, cuerpo);
-  mensajes.appendChild(item);
-  mensajes.scrollTop = mensajes.scrollHeight;
-  if (!propio && !chatPanel.classList.contains('abierto')) {
-    btnChat.classList.add('nuevo');
-    reproducirTono(sonidos.chat);
-    mostrarAviso(`${nombre}: ${texto.length > 60 ? texto.slice(0, 60) + '...' : texto}`);
-  }
-}
-
-function enviarChat() {
-  const texto = chatInput.value.trim();
-  if (!texto || !ws || ws.readyState !== 1) return;
-  ws.send(JSON.stringify({ tipo: 'chat', texto }));
-  agregarMensaje(yo?.name || 'Tú', texto, true);
-  chatInput.value = '';
-}
-
-document.getElementById('btnEnviar').addEventListener('click', enviarChat);
-chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') enviarChat(); });
-
-btnChat.addEventListener('click', () => {
-  personasPanel.classList.remove('abierto');
-  chatPanel.classList.toggle('abierto');
-  btnChat.classList.remove('nuevo');
-  marcarPaneles();
-  if (chatPanel.classList.contains('abierto')) chatInput.focus();
-});
-
-document.getElementById('btnCopiar')?.addEventListener('click', () => {
-  navigator.clipboard.writeText(window.location.href).then(() => mostrarAviso('Enlace copiado'));
-});
-
-function textoInvitacion() {
-  let clave = credencialesSala.password;
-  if (!clave) {
-    try { clave = localStorage.getItem('clave:' + roomId) || ''; } catch {}
-  }
-  const lineas = [
-    'Te invito a una videollamada',
-    '',
-    `Sala: ${document.getElementById('nombreSala').textContent}`,
-    `Enlace: ${window.location.origin}/${roomId}`,
-    `Código: ${roomId}`
-  ];
-  if (salaProtegida) lineas.push(`Contraseña: ${clave || 'pídela al organizador'}`);
-  return lineas.join('\n');
-}
-
-document.getElementById('btnInvitacion')?.addEventListener('click', () => {
-  navigator.clipboard.writeText(textoInvitacion())
-    .then(() => mostrarAviso('Invitación copiada'))
-    .catch(() => mostrarAviso('No se pudo copiar la invitación'));
-});
-
-async function accionAnfitrion(accion, extra = {}) {
-  try {
-    await apiJson(`/api/rooms/${roomId}/${accion}`, 'POST', { hostKey: leerHostKey(), ...extra });
-  } catch (e) {
-    alert(e.message);
-  }
-}
-
-function icono(id, clase) {
-  const svg = document.createElementNS('http://w3.org', 'svg');
-  svg.setAttribute('class', 'ic ' + clase);
-  const uso = document.createElementNS('http://w3.org', 'use');
-  uso.setAttribute('href', '#' + id);
-  svg.appendChild(uso);
-  return svg;
-}
-
-function pintarLista() {
-  if (!yo) return;
-  const lista = document.getElementById('listaPersonas');
-  lista.innerHTML = '';
-  const todos = [...participantes.values()].sort((a, b) => (b.mano ? 1 : 0) - (a.mano ? 1 : 0));
-  todos.forEach((p) => {
-    const esLocal = p.identity === yo.identity;
-    const fila = document.createElement('div');
-    fila.className = 'persona';
-    const avatar = document.createElement('span');
-    avatar.className = 'avatar';
-    avatar.style.setProperty('--hue', colorDe(p.name));
-    avatar.textContent = iniciales(p.name);
-    fila.appendChild(avatar);
-    const datos = document.createElement('span');
-    datos.className = 'datos';
-    const titulo = document.createElement('b');
-    titulo.textContent = p.name + (esLocal ? ' (tú)' : '');
-    datos.appendChild(titulo);
-    if (p.host) {
-      const rol = document.createElement('small');
-      rol.textContent = 'Anfitrión';
-      datos.appendChild(rol);
-    }
-    fila.appendChild(datos);
-    const iconos = document.createElement('span');
-    iconos.className = 'iconos';
-    if (p.mano) iconos.appendChild(icono('i-mano', 'mano'));
-    iconos.appendChild(p.mic ? icono('i-mic', 'sonido') : icono('i-mic-off', 'silencio'));
-    fila.appendChild(iconos);
-    if (yo.host && !esLocal) {
-      const botones = document.createElement('span');
-      botones.className = 'botones';
-      botones.appendChild(crearBoton('Silenciar', () => accionAnfitrion('silenciar', { identity: p.identity })));
-      botones.appendChild(crearBoton('Expulsar', () => {
-        if (confirm(`¿Expulsar a ${p.name}?`)) accionAnfitrion('expulsar', { identity: p.identity });
-      }));
-      fila.appendChild(botones);
-    }
-    lista.appendChild(fila);
-  });
-}
-
-btnPersonas.addEventListener('click', () => {
-  chatPanel.classList.remove('abierto');
-  personasPanel.classList.toggle('abierto');
-  marcarPaneles();
-  pintarLista();
-});
-
-document.getElementById('btnSilenciarTodos').addEventListener('click', () => {
-  accionAnfitrion('silenciar', { excepto: yo.identity });
-});
-
-document.getElementById('btnFinalizar').addEventListener('click', () => {
-  if (confirm('¿Finalizar la reunión para todos?')) accionAnfitrion('finalizar');
-});
-
-function salirConMotivo(motivo) {
-  saliendo = true;
-  if (grabador && grabador.state !== 'inactive') grabador.stop();
-  clearInterval(monitorId);
-  clearInterval(pingId);
-  clearInterval(vozId);
-  clonVoz?.stop();
-  clearInterval(relojId);
-  clearInterval(esperaAnfitrionId);
-  streamLocal?.getTracks().forEach((t) => t.stop());
-  streamPantalla?.getTracks().forEach((t) => t.stop());
-  pcPub?.close();
-  if (ws && ws.readyState === 1) ws.close();
-  const textos = { 4: 'El anfitrión te sacó de la sala', 5: 'La reunión terminó' };
-  document.body.innerHTML = `<div class="salida"><h2>${textos[motivo] || 'Saliste de la sala'}</h2><p><a href="">Volver a entrar</a><a href="/">Ir al inicio</a></p></div>`;
-}
-
-document.getElementById('btnSalir').addEventListener('click', () => salirConMotivo(0));
-window.addEventListener('beforeunload', () => {
-  saliendo = true;
-  pcPub?.close();
-  ws?.close();
-});
-window.addEventListener('resize', () => { if (yo) sincronizarSuscripciones(); });
-
-// --- 1. MENÚS DE DISPOSITIVOS EN LLAMADA ---
-const menuMic = document.getElementById('menuMic');
-const menuCamara = document.getElementById('menuCamara');
-
-async function abrirMenuDispositivos(menu, kind) {
-  const estabaAbierto = menu.classList.contains('abierto');
-  menuMic.classList.remove('abierto');
-  menuCamara.classList.remove('abierto');
-  if (estabaAbierto) return;
-
-  const lista = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === kind);
-  const trackActual = kind === 'audioinput' ? streamLocal?.getAudioTracks()[0] : streamLocal?.getVideoTracks()[0];
-  const idActual = trackActual?.getSettings().deviceId;
-
-  menu.innerHTML = '';
-  lista.forEach((d, i) => {
-    const btn = document.createElement('button');
-    btn.textContent = d.label || `Dispositivo ${i + 1}`;
-    if (d.deviceId === idActual) btn.classList.add('actual');
-    btn.addEventListener('click', async () => {
-      menu.classList.remove('abierto');
-      try {
-        const nuevoStream = await pedirMedios(
-          kind === 'videoinput' ? d.deviceId : undefined,
-          kind === 'audioinput' ? d.deviceId : undefined,
-          kind === 'audioinput' ? 'audio' : 'video'
-        );
-        const nuevoTrack = kind === 'audioinput' ? nuevoStream.getAudioTracks()[0] : nuevoStream.getVideoTracks()[0];
-        nuevoStream.getTracks().forEach(t => { if (t !== nuevoTrack) t.stop(); });
-
-        if (kind === 'audioinput') {
-          nuevoTrack.enabled = micActivo;
-          streamLocal.getAudioTracks().forEach(t => { streamLocal.removeTrack(t); t.stop(); });
-          streamLocal.addTrack(nuevoTrack);
-          await transceiversPub.microphone?.sender.replaceTrack(nuevoTrack);
+      socket.onmessage = async (ev) => {
+        if (ws !== socket) return;
+        const msg = JSON.parse(ev.data);
+        if (msg.tipo === 'bienvenida') {
+          yo = msg.yo;
+          participantes.set(yo.identity, { ...yo, suscripciones: {}, mids: {} });
+          const tileLocal = obtenerTile(yo.identity, yo.name + ' (tú)' + (yo.host ? ' - anfitrión' : ''), { local: true, espejo: true, base: yo.name });
+          tileLocal.querySelector('video').srcObject = new MediaStream(streamLocal.getVideoTracks());
+          pintarParticipante(yo);
           iniciarMonitorMicLocal();
-        } else {
-          nuevoTrack.enabled = camActiva;
-          nuevoTrack.contentHint = 'motion';
-          streamLocal.getVideoTracks().forEach(t => { streamLocal.removeTrack(t); t.stop(); });
-          streamLocal.addTrack(nuevoTrack);
-          await transceiversPub.camera?.sender.replaceTrack(nuevoTrack);
-          const tileLocal = document.getElementById(`tile-${yo.identity}`);
-          if (tileLocal) tileLocal.querySelector('video').srcObject = new MediaStream([nuevoTrack]);
+          if (pantallaActiva && streamPantalla) {
+            const tilePantalla = obtenerTile(yo.identity + '-pantalla', 'Pantalla de ' + yo.name, { local: true, pantalla: true });
+            tilePantalla.querySelector('video').srcObject = streamPantalla;
+          }
+
+          if (yo.host) {
+            document.getElementById('acciones').hidden = false;
+            document.getElementById('btnGrabar').hidden = !navigator.mediaDevices?.getDisplayMedia;
+            if (salaConEspera) iniciarEsperaAnfitrion();
+          }
+
+          (msg.participantes || []).forEach((p) => {
+            participantes.set(p.identity, { ...p, suscripciones: {}, mids: {} });
+            pintarParticipante(p);
+          });
+
+          if (reconexion) enviarEstado();
+
+          lobby.style.display = 'none';
+          document.getElementById('bannerRed').hidden = true;
+          if (!reconexion) iniciarReloj();
+          iniciarLatidoWs();
+          reconectando = false;
+
+          const entradas = entradasLocales();
+          if (entradas.length) await publicarTracksLocales(entradas);
+          await sincronizarSuscripciones();
+        } else if (msg.tipo === 'participante-entro') {
+          const p = { ...msg.participante, suscripciones: {}, mids: {} };
+          participantes.set(p.identity, p);
+          pintarParticipante(p);
+          reproducirTono(sonidos.entra);
+        } else if (msg.tipo === 'tracks-actualizados') {
+          const p = participantes.get(msg.identity);
+          if (p) {
+            if (p.pubSessionId && p.pubSessionId !== msg.pubSessionId) {
+              Object.keys(p.suscripciones).forEach((n) => soltarSuscripcion(p, n));
+              quitarTile(p.identity + '-pantalla');
+            }
+            p.pubSessionId = msg.pubSessionId;
+            p.tracks = msg.tracks || {};
+            console.log('[WS] tracks-actualizados de', msg.identity, 'sessionId remoto=', msg.pubSessionId, 'propio=', pubSessionId);
+            await sincronizarSuscripciones();
+          }
+        } else if (msg.tipo === 'estado-actualizado') {
+          const p = participantes.get(msg.identity);
+          if (p) {
+            if (msg.mano && !p.mano) mostrarAviso(`${msg.name} levantó la mano`);
+            p.mic = msg.mic;
+            p.cam = msg.cam;
+            p.mano = msg.mano;
+            pintarParticipante(p);
+            await sincronizarSuscripciones();
+          }
+        } else if (msg.tipo === 'participante-salio') {
+          const p = participantes.get(msg.identity);
+          if (p) Object.keys(p.suscripciones).forEach((n) => soltarSuscripcion(p, n));
+          participantes.delete(msg.identity);
+          detenerMonitorAudio(msg.identity);
+          quitarTile(msg.identity);
+          quitarTile(msg.identity + '-pantalla');
+          pintarLista();
+          await sincronizarSuscripciones();
+        } else if (msg.tipo === 'chat') {
+          agregarMensaje(msg.name, msg.texto, false);
+        } else if (msg.tipo === 'emoji') {
+          lanzarEmojiFlotante(msg.emoji, msg.name);
+        } else if (msg.tipo === 'pong') {
+          ultimoPong = Date.now();
+        } else if (msg.tipo === 'orden-silenciar') {
+          aplicarMic(false);
+          mostrarAviso('El anfitrión silenció tu micrófono');
+        } else if (msg.tipo === 'orden-expulsar') {
+          salirConMotivo(4);
+        } else if (msg.tipo === 'orden-finalizar') {
+          salirConMotivo(5);
         }
-        mostrarAviso('Dispositivo actualizado');
+      };
+
+      socket.onclose = (ev) => {
+        if (ws !== socket || saliendo || ev.code === 4000 || ev.code === 4004 || ev.code === 4005) return;
+        reconectarWs();
+      };
+    }
+
+    const cajaEntrada = document.getElementById('cajaEntrada');
+    const cajaEspera = document.getElementById('cajaEspera');
+    let esperaTimer;
+
+    function mostrarEspera(estado) {
+      const rechazado = estado === 'rechazado';
+      cajaEntrada.hidden = estado === 'pendiente' || rechazado;
+      cajaEspera.hidden = estado === 'ninguna';
+      document.getElementById('ruedaEspera').hidden = rechazado;
+      document.getElementById('tituloEspera').textContent = rechazado
+        ? 'El anfitrión no te permitió entrar'
+        : 'Esperando a que el anfitrión te deje entrar...';
+      document.getElementById('textoEspera').textContent = rechazado
+        ? 'Puedes volver al inicio e intentarlo de nuevo con otro código.'
+        : 'Te avisaremos en cuanto te admita. No cierres esta ventana.';
+      document.getElementById('btnCancelarEspera').hidden = rechazado;
+      document.getElementById('linkInicio').hidden = !rechazado;
+    }
+
+    document.getElementById('btnCancelarEspera').addEventListener('click', () => {
+      clearTimeout(esperaTimer);
+      window.location.href = '/';
+    });
+
+    function esperarAdmision(solicitudId) {
+      mostrarEspera('pendiente');
+      return new Promise((resolver, rechazar) => {
+        const consultar = async () => {
+          try {
+            const resp = await fetch(`/api/rooms/${roomId}/espera/${solicitudId}`);
+            const datos = await resp.json();
+            if (resp.status === 404) return rechazar(new Error(datos.error));
+            if (resp.ok && datos.estado === 'admitido') return resolver(datos);
+            if (resp.ok && datos.estado === 'rechazado') {
+              mostrarEspera('rechazado');
+              return resolver(null);
+            }
+          } catch {}
+          esperaTimer = setTimeout(consultar, 2500);
+        };
+        consultar();
+      });
+    }
+
+    btnEntrar.addEventListener('click', async () => {
+      const nombre = inputNombre.value.trim() || 'Invitado';
+      credencialesSala = { nombre, password: inputPassword.value };
+      obtenerCtxAudio();
+      btnEntrar.disabled = true;
+      if (salaConEspera && leerHostKey()) pedirPermisoAvisos();
+      previewStream.getTracks().forEach(track => track.stop());
+      try {
+        const datos = await apiJson('/token', 'POST', {
+          room: roomId,
+          name: nombre,
+          password: inputPassword.value,
+          hostKey: leerHostKey()
+        });
+        let acceso = datos;
+        if (datos.enEspera) {
+          acceso = await esperarAdmision(datos.solicitudId);
+          if (!acceso) return;
+        }
+        sfuToken = acceso.sfuToken || '';
+        await conectarSala(acceso.token);
       } catch (err) {
-        mostrarAviso('Error al cambiar dispositivo: ' + err.message);
+        alert('No se pudo entrar a la sala: ' + err.message);
+        mostrarEspera('ninguna');
+        btnEntrar.disabled = false;
+        init();
       }
     });
-    menu.appendChild(btn);
-  });
-  menu.classList.add('abierto');
-}
 
-document.getElementById('btnMicMenu').addEventListener('click', (e) => {
-  e.stopPropagation();
-  abrirMenuDispositivos(menuMic, 'audioinput');
-});
-document.getElementById('btnCamaraMenu').addEventListener('click', (e) => {
-  e.stopPropagation();
-  abrirMenuDispositivos(menuCamara, 'videoinput');
-});
-document.addEventListener('click', () => {
-  menuMic.classList.remove('abierto');
-  menuCamara.classList.remove('abierto');
-});
+    const contenedorEspera = document.getElementById('esperaAnfitrion');
+    const tarjetasEspera = new Map();
+    let esperaAnfitrionId;
+    let consultandoEspera = false;
 
-// --- 2. EMOJIS EN EL CHAT ---
-const emojisChat = document.getElementById('emojisChat');
-['😀','😂','🥰','😎','🤔','👍','👏','🙌','🔥','❤️','🎉','✅'].forEach((em) => {
-  const b = document.createElement('button');
-  b.type = 'button';
-  b.textContent = em;
-  b.addEventListener('click', () => {
-    chatInput.value += em;
-    chatInput.focus();
-  });
-  emojisChat.appendChild(b);
-});
-document.getElementById('btnEmojiChat').addEventListener('click', () => {
-  emojisChat.classList.toggle('abierto');
-});
-
-// --- 3. GRABACIÓN LOCAL (ANFITRIÓN) ---
-const btnGrabar = document.getElementById('btnGrabar');
-const badgeGrabando = document.getElementById('badgeGrabando');
-async function subirGrabacion(blob, archivo, duracionSegundos) {
-  const params = new URLSearchParams({ archivo, duracionSegundos });
-  const resp = await fetch(`/api/rooms/${roomId}/grabacion-subir?${params}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'video/webm', 'x-host-key': leerHostKey() },
-    body: blob
-  });
-  if (resp.status === 501) return false;
-  const datos = await resp.json().catch(() => ({}));
-  if (!resp.ok) throw new Error(datos.error || `HTTP ${resp.status}`);
-  return true;
-}
-
-let grabador = null;
-let fragmentosGrabacion = [];
-let inicioGrabacion = 0;
-let fuenteMicGrabacion = null;
-let ctxAudioGrabacion = null;
-let destinoGrabacion = null;
-
-function actualizarMicEnGrabacion() {
-  if (!ctxAudioGrabacion || !destinoGrabacion) return;
-  try {
-    fuenteMicGrabacion?.disconnect();
-    fuenteMicGrabacion = null;
-    if (streamLocal?.getAudioTracks().length) {
-      fuenteMicGrabacion = ctxAudioGrabacion.createMediaStreamSource(new MediaStream(streamLocal.getAudioTracks()));
-      fuenteMicGrabacion.connect(destinoGrabacion);
+    function crearBoton(texto, accion) {
+      const boton = document.createElement('button');
+      boton.textContent = texto;
+      boton.addEventListener('click', accion);
+      return boton;
     }
-  } catch (err) {
-    console.warn('[grabacion] no se pudo reconectar micrófono:', err.message);
-  }
-}
 
-btnGrabar.addEventListener('click', async () => {
-  if (!grabador || grabador.state === 'inactive') {
-    try {
-      const pantallaRec = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
-      const ctxAudio = new AudioContext();
-      const destino = ctxAudio.createMediaStreamDestination();
-      await ctxAudio.resume().catch(() => {});
+    function quitarTarjetaEspera(id) {
+      tarjetasEspera.get(id)?.remove();
+      tarjetasEspera.delete(id);
+    }
 
-      ctxAudioGrabacion = ctxAudio;
-      destinoGrabacion = destino;
-      actualizarMicEnGrabacion();
-
-      if (pantallaRec.getAudioTracks().length) {
-        ctxAudio.createMediaStreamSource(new MediaStream(pantallaRec.getAudioTracks())).connect(destino);
+    async function resolverSolicitud(solicitudId, accion) {
+      tarjetasEspera.get(solicitudId)?.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      try {
+        await apiJson(`/api/rooms/${roomId}/espera/resolver`, 'POST', {
+          hostKey: leerHostKey(), solicitudId, accion
+        });
+      } catch (e) {
+        mostrarAviso(e.message);
       }
-
-      const streamCombinado = new MediaStream([
-        ...pantallaRec.getVideoTracks(),
-        ...destino.stream.getAudioTracks()
-      ]);
-
-      fragmentosGrabacion = [];
-      const tipoGrabacion = [
-        'video/webm;codecs=vp8,opus',
-        'video/webm',
-        'video/mp4'
-      ].find((t) => MediaRecorder.isTypeSupported(t)) || '';
-      const esMp4 = tipoGrabacion.includes('mp4');
-      const extArchivo = esMp4 ? 'mp4' : 'webm';
-      const tipoFinal = tipoGrabacion ? tipoGrabacion.split(';')[0] : 'video/webm';
-
-      grabador = new MediaRecorder(streamCombinado, tipoGrabacion ? { mimeType: tipoGrabacion } : undefined);
-      grabador.ondataavailable = (e) => { if (e.data.size > 0) fragmentosGrabacion.push(e.data); };
-
-      grabador.onstop = async () => {
-        pantallaRec.getTracks().forEach(t => t.stop());
-        fuenteMicGrabacion = null;
-        ctxAudioGrabacion = null;
-        destinoGrabacion = null;
-        ctxAudio.close().catch(() => {});
-        btnGrabar.classList.remove('grabando');
-        badgeGrabando.classList.remove('visible');
-        cambiarIcono(btnGrabar, 'i-rec', 'Grabar reunión');
-
-        const duracionSegundos = Math.max(1, Math.round((Date.now() - inicioGrabacion) / 1000));
-        const archivo = `reunion-${roomId}-${Date.now()}.${extArchivo}`;
-        const blob = new Blob(fragmentosGrabacion, { type: tipoFinal });
-
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.style.display = 'none';
-        a.href = url;
-        a.download = archivo;
-        document.body.appendChild(a);
-        a.click();
-        setTimeout(() => {
-          document.body.removeChild(a);
-          URL.revokeObjectURL(url);
-        }, 10_000);
-
-        let enNube = false;
-        try {
-          const config = await apiJson('/api/grabaciones/config');
-          if (config.nube && blob.size <= config.maxBytes) {
-            mostrarAviso('Subiendo grabación a la nube...');
-            enNube = await subirGrabacion(blob, archivo, duracionSegundos);
-          }
-        } catch (err) {
-          console.warn('[grabacion] subida a la nube falló:', err.message);
-        }
-
-        try {
-          if (!enNube) {
-            await apiJson(`/api/rooms/${roomId}/grabacion-local`, 'POST', {
-              hostKey: leerHostKey(),
-              archivo,
-              duracionSegundos
-            });
-          }
-          mostrarAviso(enNube ? 'Grabación guardada y respaldada en la nube' : 'Grabación guardada y registrada');
-        } catch (err) {
-          mostrarAviso('Video descargado, pero no se registró en BD: ' + err.message);
-        }
-      };
-
-      pantallaRec.getVideoTracks()[0].onended = () => {
-        if (grabador && grabador.state !== 'inactive') grabador.stop();
-      };
-
-      inicioGrabacion = Date.now();
-      grabador.start(1000);
-      btnGrabar.classList.add('grabando');
-      badgeGrabando.classList.add('visible');
-      cambiarIcono(btnGrabar, 'i-stop', 'Detener grabación');
-      mostrarAviso('Grabación iniciada');
-    } catch (err) {
-      if (err.name !== 'NotAllowedError') mostrarAviso('No se pudo iniciar la grabación: ' + err.message);
+      quitarTarjetaEspera(solicitudId);
     }
-  } else {
-    grabador.stop();
-  }
-});
 
-cargarInfo().then((ok) => { if (ok) init(); });
+    const solicitudesAvisadas = new Set();
+    let permisoPedido = false;
+
+    function pedirPermisoAvisos() {
+      if (permisoPedido || !('Notification' in window) || Notification.permission !== 'default') return;
+      permisoPedido = true;
+      try {
+        Notification.requestPermission()?.catch(() => {});
+      } catch {}
+    }
+
+    function avisarSolicitud({ solicitudId, nombre }) {
+      if (solicitudesAvisadas.has(solicitudId)) return;
+      solicitudesAvisadas.add(solicitudId);
+      reproducirTono(sonidos.espera);
+      if (!document.hidden || !('Notification' in window) || Notification.permission !== 'granted') return;
+      try {
+        const aviso = new Notification('Sala de espera', { body: `${nombre} quiere unirse a la reunión`, tag: solicitudId });
+        aviso.onclick = () => {
+          window.focus();
+          aviso.close();
+        };
+      } catch {}
+    }
+
+
+    async function consultarPendientes() {
+      if (consultandoEspera) return;
+      consultandoEspera = true;
+      try {
+        const { pendientes } = await apiJson(`/api/rooms/${roomId}/espera/pendientes`, 'POST', { hostKey: leerHostKey() });
+        const vigentes = new Set(pendientes.map((p) => p.solicitudId));
+        tarjetasEspera.forEach((_t, id) => { if (!vigentes.has(id)) quitarTarjetaEspera(id); });
+        pendientes.forEach((p) => {
+          if (!tarjetasEspera.has(p.solicitudId)) {
+            const tarjeta = document.createElement('div');
+            tarjeta.className = 'solicitud';
+            const txt = document.createElement('p');
+            const b = document.createElement('b');
+            b.textContent = p.nombre;
+            txt.append(b, ' quiere unirse a la reunión');
+            const btns = document.createElement('div');
+            btns.className = 'botones';
+            const btnAdmitir = crearBoton('Admitir', () => resolverSolicitud(p.solicitudId, 'admitir'));
+            btnAdmitir.classList.add('admitir');
+            btns.append(crearBoton('Rechazar', () => resolverSolicitud(p.solicitudId, 'rechazar')), btnAdmitir);
+            tarjeta.append(txt, btns);
+            contenedorEspera.appendChild(tarjeta);
+            tarjetasEspera.set(p.solicitudId, tarjeta);
+            avisarSolicitud(p);
+          }
+        });
+      } catch {} finally {
+        consultandoEspera = false;
+      }
+    }
+
+    function iniciarEsperaAnfitrion() {
+      pedirPermisoAvisos();
+      clearInterval(esperaAnfitrionId);
+      consultarPendientes();
+      esperaAnfitrionId = setInterval(consultarPendientes, 2500);
+    }
+    const btnMic = document.getElementById('btnMic');
+    const btnCamara = document.getElementById('btnCamara');
+    const btnPantalla = document.getElementById('btnPantalla');
+    const btnMano = document.getElementById('btnMano');
+    const btnEmojis = document.getElementById('btnEmojis');
+    const barraEmojis = document.getElementById('barraEmojis');
+    const capaEmojis = document.getElementById('capaEmojis');
+
+    function enviarEstado() {
+      if (ws && ws.readyState === 1) {
+        ws.send(JSON.stringify({ tipo: 'estado', mic: micActivo, cam: camActiva, mano: manoPropia }));
+      }
+      if (yo) {
+        const local = participantes.get(yo.identity);
+        if (local) {
+          local.mic = micActivo;
+          local.cam = camActiva;
+          local.mano = manoPropia;
+          pintarParticipante(local);
+        }
+      }
+    }
+
+    function aplicarMic(estado) {
+      micActivo = estado;
+      streamLocal?.getAudioTracks().forEach((t) => { t.enabled = micActivo; });
+      cambiarIcono(btnMic, micActivo ? 'i-mic' : 'i-mic-off', micActivo ? 'Silenciar micrófono' : 'Activar micrófono');
+      btnMic.classList.toggle('activo', !micActivo);
+      enviarEstado();
+    }
+
+    btnMic.addEventListener('click', () => aplicarMic(!micActivo));
+
+    btnCamara.addEventListener('click', () => {
+      camActiva = !camActiva;
+      streamLocal?.getVideoTracks().forEach((t) => { t.enabled = camActiva; });
+      cambiarIcono(btnCamara, camActiva ? 'i-cam' : 'i-cam-off', camActiva ? 'Apagar cámara' : 'Encender cámara');
+      btnCamara.classList.toggle('activo', !camActiva);
+      enviarEstado();
+    });
+
+    btnPantalla.addEventListener('click', async () => {
+      if (!pantallaActiva) {
+        try {
+          streamPantalla = await navigator.mediaDevices.getDisplayMedia({
+            video: { width: { max: 1280 }, height: { max: 720 }, frameRate: { max: 15 } },
+            audio: false
+          });
+          const track = streamPantalla.getVideoTracks()[0];
+          track.onended = () => { if (pantallaActiva) btnPantalla.click(); };
+          pantallaActiva = true;
+          btnPantalla.classList.add('sel');
+          const tile = obtenerTile(yo.identity + '-pantalla', 'Pantalla de ' + yo.name, { local: true, pantalla: true });
+          tile.querySelector('video').srcObject = streamPantalla;
+          await publicarTracksLocales([{ trackName: 'screen', track, maxBitrate: 1_500_000 }]);
+        } catch {}
+      } else {
+        pantallaActiva = false;
+        btnPantalla.classList.remove('sel');
+        streamPantalla?.getTracks().forEach((t) => t.stop());
+        quitarTile(yo.identity + '-pantalla');
+        await cerrarTracksLocales(['screen']);
+      }
+    });
+
+    function lanzarEmojiFlotante(emoji, nombre) {
+      const el = document.createElement('div');
+      el.className = 'emoji-flotante';
+      el.style.left = (15 + Math.random() * 70) + '%';
+      const iconoEl = document.createElement('span');
+      iconoEl.className = 'icono';
+      iconoEl.textContent = emoji;
+      const autor = document.createElement('span');
+      autor.className = 'autor';
+      autor.textContent = nombre;
+      el.append(iconoEl, autor);
+      capaEmojis.appendChild(el);
+      setTimeout(() => el.remove(), 2900);
+    }
+
+    btnMano.addEventListener('click', () => {
+      manoPropia = !manoPropia;
+      btnMano.classList.toggle('sel', manoPropia);
+      cambiarIcono(btnMano, 'i-mano', manoPropia ? 'Bajar la mano' : 'Levantar la mano');
+      enviarEstado();
+    });
+
+    btnEmojis.addEventListener('click', () => barraEmojis.classList.toggle('abierto'));
+    barraEmojis.querySelectorAll('button[data-emoji]').forEach((b) => {
+      b.addEventListener('click', () => {
+        const emoji = b.dataset.emoji;
+        lanzarEmojiFlotante(emoji, yo?.name || 'Tú');
+        if (ws && ws.readyState === 1) ws.send(JSON.stringify({ tipo: 'emoji', emoji }));
+        barraEmojis.classList.remove('abierto');
+      });
+    });
+
+    const chatPanel = document.getElementById('chat');
+    const personasPanel = document.getElementById('personas');
+    const btnChat = document.getElementById('btnChat');
+    const btnPersonas = document.getElementById('btnPersonas');
+    const mensajes = document.getElementById('mensajes');
+    const chatInput = document.getElementById('chatInput');
+
+    function marcarPaneles() {
+      btnChat.classList.toggle('sel', chatPanel.classList.contains('abierto'));
+      btnPersonas.classList.toggle('sel', personasPanel.classList.contains('abierto'));
+    }
+
+    document.querySelectorAll('[data-cerrar]').forEach((b) => {
+      b.addEventListener('click', () => {
+        document.getElementById(b.dataset.cerrar).classList.remove('abierto');
+        marcarPaneles();
+      });
+    });
+
+    function agregarMensaje(nombre, texto, propio) {
+      const item = document.createElement('div');
+      item.className = 'mensaje' + (propio ? ' propio' : '');
+      const cab = document.createElement('div');
+      cab.className = 'cab';
+      const autor = document.createElement('b');
+      autor.textContent = propio ? 'Tú' : nombre;
+      const hora = document.createElement('time');
+      hora.textContent = new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' });
+      cab.append(autor, hora);
+      const cuerpo = document.createElement('p');
+      cuerpo.textContent = texto;
+      item.append(cab, cuerpo);
+      mensajes.appendChild(item);
+      mensajes.scrollTop = mensajes.scrollHeight;
+      if (!propio && !chatPanel.classList.contains('abierto')) {
+        btnChat.classList.add('nuevo');
+        reproducirTono(sonidos.chat);
+        mostrarAviso(`${nombre}: ${texto.length > 60 ? texto.slice(0, 60) + '...' : texto}`);
+      }
+    }
+
+    function enviarChat() {
+      const texto = chatInput.value.trim();
+      if (!texto || !ws || ws.readyState !== 1) return;
+      ws.send(JSON.stringify({ tipo: 'chat', texto }));
+      agregarMensaje(yo?.name || 'Tú', texto, true);
+      chatInput.value = '';
+    }
+
+    document.getElementById('btnEnviar').addEventListener('click', enviarChat);
+    chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') enviarChat(); });
+
+    btnChat.addEventListener('click', () => {
+      personasPanel.classList.remove('abierto');
+      chatPanel.classList.toggle('abierto');
+      btnChat.classList.remove('nuevo');
+      marcarPaneles();
+      if (chatPanel.classList.contains('abierto')) chatInput.focus();
+    });
+
+    document.getElementById('btnCopiar')?.addEventListener('click', () => {
+      navigator.clipboard.writeText(window.location.href).then(() => mostrarAviso('Enlace copiado'));
+    });
+
+    function textoInvitacion() {
+      let clave = credencialesSala.password;
+      if (!clave) {
+        try { clave = localStorage.getItem('clave:' + roomId) || ''; } catch {}
+      }
+      const lineas = [
+        'Te invito a una videollamada',
+        '',
+        `Sala: ${document.getElementById('nombreSala').textContent}`,
+        `Enlace: ${window.location.origin}/${roomId}`,
+        `Código: ${roomId}`
+      ];
+      if (salaProtegida) lineas.push(`Contraseña: ${clave || 'pídela al organizador'}`);
+      return lineas.join('\n');
+    }
+
+    document.getElementById('btnInvitacion')?.addEventListener('click', () => {
+      navigator.clipboard.writeText(textoInvitacion())
+        .then(() => mostrarAviso('Invitación copiada'))
+        .catch(() => mostrarAviso('No se pudo copiar la invitación'));
+    });
+
+    async function accionAnfitrion(accion, extra = {}) {
+      try {
+        await apiJson(`/api/rooms/${roomId}/${accion}`, 'POST', { hostKey: leerHostKey(), ...extra });
+      } catch (e) {
+        alert(e.message);
+      }
+    }
+
+    function icono(id, clase) {
+      const svg = document.createElementNS('http://w3.org', 'svg');
+      svg.setAttribute('class', 'ic ' + clase);
+      const uso = document.createElementNS('http://w3.org', 'use');
+      uso.setAttribute('href', '#' + id);
+      svg.appendChild(uso);
+      return svg;
+    }
+
+    function pintarLista() {
+      if (!yo) return;
+      const lista = document.getElementById('listaPersonas');
+      lista.innerHTML = '';
+      const todos = [...participantes.values()].sort((a, b) => (b.mano ? 1 : 0) - (a.mano ? 1 : 0));
+      todos.forEach((p) => {
+        const esLocal = p.identity === yo.identity;
+        const fila = document.createElement('div');
+        fila.className = 'persona';
+        const avatar = document.createElement('span');
+        avatar.className = 'avatar';
+        avatar.style.setProperty('--hue', colorDe(p.name));
+        avatar.textContent = iniciales(p.name);
+        fila.appendChild(avatar);
+        const datos = document.createElement('span');
+        datos.className = 'datos';
+        const titulo = document.createElement('b');
+        titulo.textContent = p.name + (esLocal ? ' (tú)' : '');
+        datos.appendChild(titulo);
+        if (p.host) {
+          const rol = document.createElement('small');
+          rol.textContent = 'Anfitrión';
+          datos.appendChild(rol);
+        }
+        fila.appendChild(datos);
+        const iconos = document.createElement('span');
+        iconos.className = 'iconos';
+        if (p.mano) iconos.appendChild(icono('i-mano', 'mano'));
+        iconos.appendChild(p.mic ? icono('i-mic', 'sonido') : icono('i-mic-off', 'silencio'));
+        fila.appendChild(iconos);
+        if (yo.host && !esLocal) {
+          const botones = document.createElement('span');
+          botones.className = 'botones';
+          botones.appendChild(crearBoton('Silenciar', () => accionAnfitrion('silenciar', { identity: p.identity })));
+          botones.appendChild(crearBoton('Expulsar', () => {
+            if (confirm(`¿Expulsar a ${p.name}?`)) accionAnfitrion('expulsar', { identity: p.identity });
+          }));
+          fila.appendChild(botones);
+        }
+        lista.appendChild(fila);
+      });
+    }
+
+    btnPersonas.addEventListener('click', () => {
+      chatPanel.classList.remove('abierto');
+      personasPanel.classList.toggle('abierto');
+      marcarPaneles();
+      pintarLista();
+    });
+
+    document.getElementById('btnSilenciarTodos').addEventListener('click', () => {
+      accionAnfitrion('silenciar', { excepto: yo.identity });
+    });
+
+    document.getElementById('btnFinalizar').addEventListener('click', () => {
+      if (confirm('¿Finalizar la reunión para todos?')) accionAnfitrion('finalizar');
+    });
+
+    function salirConMotivo(motivo) {
+      saliendo = true;
+      if (grabador && grabador.state !== 'inactive') grabador.stop();
+      clearInterval(monitorId);
+      clearInterval(pingId);
+      clearInterval(vozId);
+      clonVoz?.stop();
+      clearInterval(relojId);
+      clearInterval(esperaAnfitrionId);
+      streamLocal?.getTracks().forEach((t) => t.stop());
+      streamPantalla?.getTracks().forEach((t) => t.stop());
+      pcPub?.close();
+      if (ws && ws.readyState === 1) ws.close();
+      const textos = { 4: 'El anfitrión te sacó de la sala', 5: 'La reunión terminó' };
+      document.body.innerHTML = `<div class="salida"><h2>${textos[motivo] || 'Saliste de la sala'}</h2><p><a href="">Volver a entrar</a><a href="/">Ir al inicio</a></p></div>`;
+    }
+
+    document.getElementById('btnSalir').addEventListener('click', () => salirConMotivo(0));
+    window.addEventListener('beforeunload', () => {
+      saliendo = true;
+      pcPub?.close();
+      ws?.close();
+    });
+    window.addEventListener('resize', () => { if (yo) sincronizarSuscripciones(); });
+
+    // --- 1. MENÚS DE DISPOSITIVOS EN LLAMADA ---
+    const menuMic = document.getElementById('menuMic');
+    const menuCamara = document.getElementById('menuCamara');
+
+    async function abrirMenuDispositivos(menu, kind) {
+      const estabaAbierto = menu.classList.contains('abierto');
+      menuMic.classList.remove('abierto');
+      menuCamara.classList.remove('abierto');
+      if (estabaAbierto) return;
+
+      const lista = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === kind);
+      const trackActual = kind === 'audioinput' ? streamLocal?.getAudioTracks()[0] : streamLocal?.getVideoTracks()[0];
+      const idActual = trackActual?.getSettings().deviceId;
+
+      menu.innerHTML = '';
+      lista.forEach((d, i) => {
+        const btn = document.createElement('button');
+        btn.textContent = d.label || `Dispositivo ${i + 1}`;
+        if (d.deviceId === idActual) btn.classList.add('actual');
+        btn.addEventListener('click', async () => {
+          menu.classList.remove('abierto');
+          try {
+            const nuevoStream = await pedirMedios(
+              kind === 'videoinput' ? d.deviceId : undefined,
+              kind === 'audioinput' ? d.deviceId : undefined,
+              kind === 'audioinput' ? 'audio' : 'video'
+            );
+            const nuevoTrack = kind === 'audioinput' ? nuevoStream.getAudioTracks()[0] : nuevoStream.getVideoTracks()[0];
+            nuevoStream.getTracks().forEach(t => { if (t !== nuevoTrack) t.stop(); });
+
+            if (kind === 'audioinput') {
+              nuevoTrack.enabled = micActivo;
+              streamLocal.getAudioTracks().forEach(t => { streamLocal.removeTrack(t); t.stop(); });
+              streamLocal.addTrack(nuevoTrack);
+              await transceiversPub.microphone?.sender.replaceTrack(nuevoTrack);
+              iniciarMonitorMicLocal();
+            } else {
+              nuevoTrack.enabled = camActiva;
+              nuevoTrack.contentHint = 'motion';
+              streamLocal.getVideoTracks().forEach(t => { streamLocal.removeTrack(t); t.stop(); });
+              streamLocal.addTrack(nuevoTrack);
+              await transceiversPub.camera?.sender.replaceTrack(nuevoTrack);
+              const tileLocal = document.getElementById(`tile-${yo.identity}`);
+              if (tileLocal) tileLocal.querySelector('video').srcObject = new MediaStream([nuevoTrack]);
+            }
+            mostrarAviso('Dispositivo actualizado');
+          } catch (err) {
+            mostrarAviso('Error al cambiar dispositivo: ' + err.message);
+          }
+        });
+        menu.appendChild(btn);
+      });
+      menu.classList.add('abierto');
+    }
+
+    document.getElementById('btnMicMenu').addEventListener('click', (e) => {
+      e.stopPropagation();
+      abrirMenuDispositivos(menuMic, 'audioinput');
+    });
+    document.getElementById('btnCamaraMenu').addEventListener('click', (e) => {
+      e.stopPropagation();
+      abrirMenuDispositivos(menuCamara, 'videoinput');
+    });
+    document.addEventListener('click', () => {
+      menuMic.classList.remove('abierto');
+      menuCamara.classList.remove('abierto');
+    });
+
+    // --- 2. EMOJIS EN EL CHAT ---
+    const emojisChat = document.getElementById('emojisChat');
+    ['😀','😂','🥰','😎','🤔','👍','👏','🙌','🔥','❤️','🎉','✅'].forEach((em) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = em;
+      b.addEventListener('click', () => {
+        chatInput.value += em;
+        chatInput.focus();
+      });
+      emojisChat.appendChild(b);
+    });
+    document.getElementById('btnEmojiChat').addEventListener('click', () => {
+      emojisChat.classList.toggle('abierto');
+    });
+
+    // --- 3. GRABACIÓN LOCAL (ANFITRIÓN) ---
+    const btnGrabar = document.getElementById('btnGrabar');
+    const badgeGrabando = document.getElementById('badgeGrabando');
+    async function subirGrabacion(blob, archivo, duracionSegundos) {
+      const params = new URLSearchParams({ archivo, duracionSegundos });
+      const resp = await fetch(`/api/rooms/${roomId}/grabacion-subir?${params}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'video/webm', 'x-host-key': leerHostKey() },
+        body: blob
+      });
+      if (resp.status === 501) return false;
+      const datos = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(datos.error || `HTTP ${resp.status}`);
+      return true;
+    }
+
+    let grabador = null;
+    let fragmentosGrabacion = [];
+    let inicioGrabacion = 0;
+    let fuenteMicGrabacion = null;
+    let ctxAudioGrabacion = null;
+    let destinoGrabacion = null;
+
+    function actualizarMicEnGrabacion() {
+      if (!ctxAudioGrabacion || !destinoGrabacion) return;
+      try {
+        fuenteMicGrabacion?.disconnect();
+        fuenteMicGrabacion = null;
+        if (streamLocal?.getAudioTracks().length) {
+          fuenteMicGrabacion = ctxAudioGrabacion.createMediaStreamSource(new MediaStream(streamLocal.getAudioTracks()));
+          fuenteMicGrabacion.connect(destinoGrabacion);
+        }
+      } catch (err) {
+        console.warn('[grabacion] no se pudo reconectar micrófono:', err.message);
+      }
+    }
+
+    btnGrabar.addEventListener('click', async () => {
+      if (!grabador || grabador.state === 'inactive') {
+        try {
+          const pantallaRec = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+          const ctxAudio = new AudioContext();
+          const destino = ctxAudio.createMediaStreamDestination();
+          await ctxAudio.resume().catch(() => {});
+
+          ctxAudioGrabacion = ctxAudio;
+          destinoGrabacion = destino;
+          actualizarMicEnGrabacion();
+
+          if (pantallaRec.getAudioTracks().length) {
+            ctxAudio.createMediaStreamSource(new MediaStream(pantallaRec.getAudioTracks())).connect(destino);
+          }
+
+          const streamCombinado = new MediaStream([
+            ...pantallaRec.getVideoTracks(),
+            ...destino.stream.getAudioTracks()
+          ]);
+
+          fragmentosGrabacion = [];
+          const tipoGrabacion = [
+            'video/webm;codecs=vp8,opus',
+            'video/webm',
+            'video/mp4'
+          ].find((t) => MediaRecorder.isTypeSupported(t)) || '';
+          const esMp4 = tipoGrabacion.includes('mp4');
+          const extArchivo = esMp4 ? 'mp4' : 'webm';
+          const tipoFinal = tipoGrabacion ? tipoGrabacion.split(';')[0] : 'video/webm';
+
+          grabador = new MediaRecorder(streamCombinado, tipoGrabacion ? { mimeType: tipoGrabacion } : undefined);
+          grabador.ondataavailable = (e) => { if (e.data.size > 0) fragmentosGrabacion.push(e.data); };
+
+          grabador.onstop = async () => {
+            pantallaRec.getTracks().forEach(t => t.stop());
+            fuenteMicGrabacion = null;
+            ctxAudioGrabacion = null;
+            destinoGrabacion = null;
+            ctxAudio.close().catch(() => {});
+            btnGrabar.classList.remove('grabando');
+            badgeGrabando.classList.remove('visible');
+            cambiarIcono(btnGrabar, 'i-rec', 'Grabar reunión');
+
+            const duracionSegundos = Math.max(1, Math.round((Date.now() - inicioGrabacion) / 1000));
+            const archivo = `reunion-${roomId}-${Date.now()}.${extArchivo}`;
+            const blob = new Blob(fragmentosGrabacion, { type: tipoFinal });
+
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.style.display = 'none';
+            a.href = url;
+            a.download = archivo;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+              document.body.removeChild(a);
+              URL.revokeObjectURL(url);
+            }, 10_000);
+
+            let enNube = false;
+            try {
+              const config = await apiJson('/api/grabaciones/config');
+              if (config.nube && blob.size <= config.maxBytes) {
+                mostrarAviso('Subiendo grabación a la nube...');
+                enNube = await subirGrabacion(blob, archivo, duracionSegundos);
+              }
+            } catch (err) {
+              console.warn('[grabacion] subida a la nube falló:', err.message);
+            }
+
+            try {
+              if (!enNube) {
+                await apiJson(`/api/rooms/${roomId}/grabacion-local`, 'POST', {
+                  hostKey: leerHostKey(),
+                  archivo,
+                  duracionSegundos
+                });
+              }
+              mostrarAviso(enNube ? 'Grabación guardada y respaldada en la nube' : 'Grabación guardada y registrada');
+            } catch (err) {
+              mostrarAviso('Video descargado, pero no se registró en BD: ' + err.message);
+            }
+          };
+
+          pantallaRec.getVideoTracks()[0].onended = () => {
+            if (grabador && grabador.state !== 'inactive') grabador.stop();
+          };
+
+          inicioGrabacion = Date.now();
+          grabador.start(1000);
+          btnGrabar.classList.add('grabando');
+          badgeGrabando.classList.add('visible');
+          cambiarIcono(btnGrabar, 'i-stop', 'Detener grabación');
+          mostrarAviso('Grabación iniciada');
+        } catch (err) {
+          if (err.name !== 'NotAllowedError') mostrarAviso('No se pudo iniciar la grabación: ' + err.message);
+        }
+      } else {
+        grabador.stop();
+      }
+    });
+
+    cargarInfo().then((ok) => { if (ok) init(); });
 
 
 
