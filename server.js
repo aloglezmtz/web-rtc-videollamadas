@@ -120,20 +120,34 @@ const timerEspera = setInterval(() => {
   for (const [id, s] of solicitudes) {
     if (ahora - s.actividad > ESPERA_TTL) solicitudes.delete(id);
   }
+  for (const [clave, d] of dispositivos) {
+    if (ahora - d.creada > 4 * 60 * 60 * 1000) dispositivos.delete(clave);
+  }
   for (const [clave, f] of fallos) {
     if (ahora - f.desde >= VENTANA) fallos.delete(clave);
   }
 }, 60 * 1000);
 timerEspera.unref();
 
-async function emitirToken(room, name, esHost) {
+const dispositivos = new Map();
+
+async function emitirToken(room, name, esHost, clientId) {
+  const identity = crypto.randomUUID();
+  if (typeof clientId === 'string' && /^[a-z0-9-]{8,64}$/i.test(clientId)) {
+    const clave = room + ':' + clientId;
+    const anterior = dispositivos.get(clave);
+    if (anterior) expulsarDeSala(room, anterior.identity);
+    dispositivos.set(clave, { identity, creada: Date.now() });
+  }
   return emitirPaseSala({
     room,
-    identity: crypto.randomUUID(),
+    identity,
     name: String(name).trim().slice(0, 30) || 'Invitado',
     host: !!esHost
   });
 }
+
+const nombresSala = new Map();
 
 async function crearSala({ idAgencia, nombre = '', password = '', salaEspera = false, ip }) {
   const codigo = codigoSala();
@@ -213,7 +227,7 @@ app.get('/api/rooms/:codigo/info', asincrono(async (req, res) => {
 }));
 
 app.post('/token', asincrono(async (req, res) => {
-  const { room = '', name = 'Invitado', password = '', hostKey = '' } = req.body || {};
+  const { room = '', name = 'Invitado', password = '', hostKey = '', clientId = '' } = req.body || {};
   const sala = FORMATO_SALA.test(room) && await almacen.obtener(room);
   if (!sala) {
     return res.status(404).json({ error: 'Sala no encontrada' });
@@ -246,6 +260,7 @@ app.post('/token', asincrono(async (req, res) => {
     const solicitudId = crypto.randomUUID();
     solicitudes.set(solicitudId, {
       room,
+      clientId,
       nombre: String(name).trim().slice(0, 30) || 'Invitado',
       estado: 'pendiente',
       creada: Date.now(),
@@ -262,7 +277,7 @@ app.post('/token', asincrono(async (req, res) => {
   }
 
   res.json({
-    token: await emitirToken(room, name, esHost),
+    token: await emitirToken(room, name, esHost, clientId),
     sfuToken: emitirTokenSfu(room)
   });
 }));
@@ -285,7 +300,7 @@ app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
 
   try {
     await asegurarSala(solicitud.room);
-    const token = await emitirToken(solicitud.room, solicitud.nombre, false);
+    const token = await emitirToken(solicitud.room, solicitud.nombre, false, solicitud.clientId);
     solicitudes.delete(req.params.solicitudId);
     res.json({ estado: 'admitido', token, sfuToken: emitirTokenSfu(solicitud.room) });
   } catch (err) {
@@ -481,7 +496,6 @@ app.post('/api/rooms/:codigo/grabacion-subir', asincrono(async (req, res) => {
 const SESION_AGENCIA_TTL = 8 * 60 * 60 * 1000;
 const HISTORIAL_POR_PAGINA = 10;
 const sesionesAgencia = new Map();
-const nombresSala = new Map();
 
 const exigirAgencia = asincrono(async (req, res, next) => {
   const token = String(req.headers.authorization || '').replace(/^Bearer /, '');

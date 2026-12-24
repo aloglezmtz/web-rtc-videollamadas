@@ -724,7 +724,19 @@
 
     <script>
     const videosGrid = document.getElementById('videos');
-    const roomId = window.location.pathname.slice(1);
+    const roomId = window.location.pathname.slice(1); 
+    const clientId = (() => {
+      try {
+        let id = sessionStorage.getItem('rtc_client_id');
+        if (!id) {
+          id = crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now();
+          sessionStorage.setItem('rtc_client_id', id);
+        }
+        return id;
+      } catch {
+        return Math.random().toString(36).slice(2);
+      }
+    })();
     if (!/^[a-z]{3}-[a-z]{4}-[a-z]{3}$/.test(roomId)) window.location.href = '/';
     const datosEnlace = new URLSearchParams(window.location.hash.slice(1));
     if (datosEnlace.get('host')) {
@@ -795,9 +807,9 @@
     let manoPropia = false;
     const transceiversPub = {};
     const perfilesCam = [
-      { maxBitrate: 2_000_000, escala: 1 },
-      { maxBitrate: 1_500_000, escala: 1 },
-      { maxBitrate: 800_000, escala: 1.5 }
+      { maxBitrate: 950_000, escala: 1 },
+      { maxBitrate: 600_000, escala: 1.25 },
+      { maxBitrate: 350_000, escala: 1.5 }
     ];
     let nivelCam = esTelefono() ? 1 : 0;
     let monitorId = null;
@@ -902,6 +914,7 @@
     }
 
     function monitorearAudio(clave, track) {
+      if (esTelefono()) return;
       detenerMonitorAudio(clave);
       try {
         const ctx = obtenerCtxAudio();
@@ -1070,8 +1083,8 @@
         if (!params.encodings || !params.encodings.length) params.encodings = [{}];
         params.encodings[0].maxBitrate = perfil.maxBitrate;
         params.encodings[0].scaleResolutionDownBy = perfil.escala;
-        params.encodings[0].maxFramerate = 30;
-        params.degradationPreference = 'maintain-resolution';
+        params.encodings[0].maxFramerate = 24;
+        params.degradationPreference = 'balanced';
         await sender.setParameters(params);
         console.log('[calidad] cámara nivel', nivelCam, JSON.stringify(perfil));
       } catch (err) {
@@ -1305,7 +1318,17 @@
         if (!opciones.pantalla) tile.dataset.q = 'excellent';
         if (opciones.espejo) tile.classList.add('espejo');
         if (opciones.pantalla) tile.classList.add('tile-pantalla');
-        tile.innerHTML = '<video autoplay playsinline></video><div class="inicial"><span></span></div><div class="mano-badge" title="Mano levantada"><svg class="ic"><use href="#i-mano"/></svg></div><div class="nombre"></div><div class="estado"></div><div class="tile-acciones">' + (opciones.pantalla ? '' : '<button type="button" class="btn-fijar" title="Fijar" aria-label="Fijar"><svg class="ic"><use href="#i-pin"/></svg></button>') + '<button type="button" class="btn-pantalla-completa" title="Pantalla completa" aria-label="Pantalla completa"><svg class="ic"><use href="#i-fullscreen"/></svg></button></div>' + (opciones.pantalla ? '' : '<div class="senal"><i></i><i></i><i></i></div>');
+        tile.innerHTML =
+          '<video autoplay playsinline></video>' +
+          (opciones.local || opciones.pantalla ? '' : '<audio autoplay playsinline></audio>') +
+          '<div class="inicial"><span></span></div>' +
+          '<div class="mano-badge" title="Mano levantada"><svg class="ic"><use href="#i-mano"/></svg></div>' +
+          '<div class="nombre"></div><div class="estado"></div>' +
+          '<div class="tile-acciones">' +
+          (opciones.pantalla ? '' : '<button type="button" class="btn-fijar" title="Fijar" aria-label="Fijar"><svg class="ic"><use href="#i-pin"/></svg></button>') +
+          '<button type="button" class="btn-pantalla-completa" title="Pantalla completa" aria-label="Pantalla completa"><svg class="ic"><use href="#i-fullscreen"/></svg></button>' +
+          '</div>' +
+          (opciones.pantalla ? '' : '<div class="senal"><i></i><i></i><i></i></div>');
         tile.querySelector('video').muted = !!opciones.local;
         tile.querySelector('.nombre').textContent = nombre;
         tile.querySelector('.inicial span').textContent = iniciales(base);
@@ -1315,6 +1338,18 @@
         actualizarContador();
       }
       return tile;
+    }
+
+    function asignarTrack(el, track) {
+      if (el.srcObject?.getTracks()[0] !== track) {
+        el.srcObject = new MediaStream([track]);
+      }
+      if (el.tagName === 'AUDIO') {
+        el.muted = false;
+        el.volume = 1.0;
+      }
+      track.onunmute = () => reproducirMedio(el);
+      reproducirMedio(el);
     }
 
     function quitarTile(clave) {
@@ -1477,9 +1512,10 @@
           const params = tc.sender.getParameters();
           if (!params.encodings || !params.encodings.length) params.encodings = [{}];
           params.encodings[0].maxBitrate = entrada.maxBitrate;
-          params.encodings[0].maxFramerate = trackName === 'screen' ? 15 : 30;
+          params.encodings[0].maxFramerate = trackName === 'screen' ? 15 : 24;
+          params.degradationPreference = 'balanced';
           if (trackName === 'camera') params.encodings[0].scaleResolutionDownBy = perfilesCam[nivelCam].escala;
-          params.degradationPreference = 'maintain-resolution';
+          params.degradationPreference = trackName === 'screen' ? 'maintain-resolution' : 'balanced';
           await tc.sender.setParameters(params);
           console.log('[SFU pub] bitrate fijado', trackName, entrada.maxBitrate);
         } catch (err) {
@@ -1639,6 +1675,9 @@
                 trackName
               }));
               console.log('[SFU sub] sesión propia:', subSessionId, 'pidiendo:', JSON.stringify(pedidas), estadoPc(pcSub));
+              document.querySelectorAll('#videos audio').forEach((a) => {
+                if (a.srcObject) a.play().catch(() => {});
+              });
               const res = await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/tracks`, 'POST', { tracks: pedidas });
               (res.tracks || []).forEach((t, i) => {
                 const idx = pedidas.findIndex((x) => x.trackName === t.trackName && x.sessionId === t.sessionId);
@@ -1801,6 +1840,9 @@
       if (reconectando || saliendo) return;
       reconectando = true;
       clearInterval(pingId);
+      const previo = ws;
+      ws = null;
+      previo?.close();
       mostrarBannerRed('Reconectando...');
       const esperas = [1000, 2000, 4000, 8000];
       for (let intento = 0; intento < 12 && !saliendo; intento++) {
@@ -1811,7 +1853,8 @@
             room: roomId,
             name: credencialesSala.nombre,
             password: credencialesSala.password,
-            hostKey: leerHostKey()
+            hostKey: leerHostKey(),
+            clientId
           });
           let acceso = datos;
           if (datos.enEspera) {
@@ -2002,9 +2045,10 @@
       try {
         const datos = await apiJson('/token', 'POST', {
           room: roomId,
-          name: nombre,
-          password: inputPassword.value,
-          hostKey: leerHostKey()
+          name: credencialesSala.nombre,
+          password: credencialesSala.password,
+          hostKey: leerHostKey(),
+          clientId
         });
         let acceso = datos;
         if (datos.enEspera) {
