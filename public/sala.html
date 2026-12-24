@@ -795,9 +795,9 @@
     let manoPropia = false;
     const transceiversPub = {};
     const perfilesCam = [
-      { maxBitrate: 700_000, escala: 1 },
-      { maxBitrate: 450_000, escala: 1.5 },
-      { maxBitrate: 250_000, escala: 2 }
+      { maxBitrate: 2_000_000, escala: 1 },
+      { maxBitrate: 1_500_000, escala: 1 },
+      { maxBitrate: 800_000, escala: 1.5 }
     ];
     let nivelCam = esTelefono() ? 1 : 0;
     let monitorId = null;
@@ -1070,7 +1070,8 @@
         if (!params.encodings || !params.encodings.length) params.encodings = [{}];
         params.encodings[0].maxBitrate = perfil.maxBitrate;
         params.encodings[0].scaleResolutionDownBy = perfil.escala;
-        params.encodings[0].maxFramerate = 24;
+        params.encodings[0].maxFramerate = 30;
+        params.degradationPreference = 'maintain-resolution';
         await sender.setParameters(params);
         console.log('[calidad] cámara nivel', nivelCam, JSON.stringify(perfil));
       } catch (err) {
@@ -1111,6 +1112,7 @@
       const midCam = transceiversPub.camera?.mid;
       let perdidaCam = 0;
       let limiteCam = 'none';
+      let fpsCam = 0;
       let hayCam = false;
 
       reporte.forEach((r) => {
@@ -1125,6 +1127,7 @@
             hayCam = true;
             perdidaCam = perdida;
             limiteCam = r.qualityLimitationReason || 'none';
+            fpsCam = r.framesPerSecond || 0;
           }
         } else if (r.type === 'inbound-rtp' && r.kind === 'video') {
           const prev = statsPrev[r.id];
@@ -1162,7 +1165,7 @@
       });
 
       if (!hayCam) return;
-      const mala = limiteCam === 'bandwidth' || perdidaCam > 0.08;
+      const mala = perdidaCam > 0.08 || (limiteCam === 'bandwidth' && fpsCam < 15);
       const buena = limiteCam === 'none' && perdidaCam < 0.02;
       ciclosMalos = mala ? ciclosMalos + 1 : 0;
       ciclosBuenos = buena ? ciclosBuenos + 1 : 0;
@@ -1206,9 +1209,9 @@
       const audio = { echoCancellation: true, noiseSuppression: true };
       if (micId) audio.deviceId = { exact: micId };
       const video = {
-        width: { ideal: 640, max: 854 },
-        height: { ideal: 360, max: 480 },
-        frameRate: { ideal: 24, max: 24 }
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30, max: 30 }
       };
       if (camId) video.deviceId = { exact: camId };
       return navigator.mediaDevices.getUserMedia({
@@ -1474,9 +1477,9 @@
           const params = tc.sender.getParameters();
           if (!params.encodings || !params.encodings.length) params.encodings = [{}];
           params.encodings[0].maxBitrate = entrada.maxBitrate;
-          params.encodings[0].maxFramerate = trackName === 'screen' ? 15 : 24;
+          params.encodings[0].maxFramerate = trackName === 'screen' ? 15 : 30;
           if (trackName === 'camera') params.encodings[0].scaleResolutionDownBy = perfilesCam[nivelCam].escala;
-          if (trackName === 'screen') params.degradationPreference = 'maintain-resolution';
+          params.degradationPreference = 'maintain-resolution';
           await tc.sender.setParameters(params);
           console.log('[SFU pub] bitrate fijado', trackName, entrada.maxBitrate);
         } catch (err) {
@@ -1518,12 +1521,14 @@
       let reintentosSub = 0;
 
       const midsPorCerrar = new Set();
+      const tracksPendientesPorMid = new Map();
       function soltarSuscripcion(p, trackName) {
         const mid = p.suscripciones[trackName];
         if (!mid) return;
         midsPorCerrar.add(mid);
         delete p.suscripciones[trackName];
         delete p.mids[mid];
+        tracksPendientesPorMid.delete(mid);
       }
 
       async function cerrarMidsPendientes() {
@@ -1605,21 +1610,25 @@
         if (!yo) return;
         await encolarSub(async () => {
           const { pendientes, cerrarMids } = calcularCambiosSub();
-          if (!pendientes.length && !cerrarMids.length) return;
+          if (!pendientes.length && !cerrarMids.length && !midsPorCerrar.size) return;
 
-          if (cerrarMids.length && subSessionId) {
+          cerrarMids.forEach(({ p, trackName }) => {
+            soltarSuscripcion(p, trackName);
+            if (trackName === 'screen') quitarTile(p.identity + '-pantalla');
+          });
+
+          if (midsPorCerrar.size && subSessionId) {
+            const mids = [...midsPorCerrar];
+            midsPorCerrar.clear();
             await apiJson(`/api/rooms/sfu/sessions/${subSessionId}/tracks/close`, 'PUT', {
-              tracks: cerrarMids.map((x) => ({ mid: x.mid })),
-              force: false
+              tracks: mids.map((mid) => ({ mid })),
+              force: true
             }).catch((err) => console.warn('[SFU sub] cierre de pistas falló:', err.message));
-            cerrarMids.forEach(({ p, trackName }) => {
-              delete p.suscripciones[trackName];
-              if (trackName === 'screen') quitarTile(p.identity + '-pantalla');
-            });
           }
 
           if (pendientes.length && subSessionId) {
             const loteActual = pendientes.some((x) => x.p.subIndividual) ? [pendientes[0]] : pendientes;
+            const asignadas = [];
             try {
               if (!(await esperarConexion(pcSub, 10000))) {
                 throw new Error('La conexión propia con Cloudflare aún no está establecida: ' + estadoPc(pcSub));
@@ -1648,8 +1657,7 @@
                   objetivo.p.suscripciones[objetivo.trackName] = t.mid;
                   objetivo.p.mids[t.mid] = objetivo.trackName;
                   objetivo.p.subIndividual = false;
-                  const pendiente = tracksPendientesPorMid.get(t.mid);
-                  if (pendiente) adjuntarTrackRemoto(t.mid, pendiente);
+                  asignadas.push(objetivo);
                 }
 
               });
@@ -1663,12 +1671,18 @@
                 });
                 console.log('[SFU sub] renegociación completa', estadoPc(pcSub));
               }
+              asignadas.forEach(({ p, trackName }) => {
+                const mid = p.suscripciones[trackName];
+                const track = tracksPendientesPorMid.get(mid);
+                if (track) adjuntarTrackRemoto(mid, track);
+              });
               reintentosSub = 0;
               if (loteActual.length < pendientes.length) {
                 setTimeout(() => sincronizarSuscripciones(), 50);
               }
             } catch (err) {
               reintentosSub++;
+              asignadas.forEach(({ p, trackName }) => soltarSuscripcion(p, trackName));
               console.warn(`[SFU sub] fallo (${err.status || 'sin status'}): ${err.message}. Detalle:`, err.detalle, estadoPc(pcSub));
               if (err.status === 410 && loteActual.length === 1) {
                 loteActual[0].p.pubSessionId = null;
@@ -1682,26 +1696,39 @@
         });
       }
 
+      function reproducirMedio(el) {
+        el.play().catch((err) => console.warn('[media] reproducción bloqueada:', err.message));
+      }
+
+      function asignarTrack(el, track) {
+        if (el.srcObject?.getTracks()[0] !== track) el.srcObject = new MediaStream([track]);
+        reproducirMedio(el);
+      }
+
       function adjuntarTrackRemoto(mid, track) {
         const dueño = [...participantes.values()].find((p) => p.mids[mid]);
         if (!dueño) return;
-        const tipo = dueño.mids[mid];
-        if (tipo === 'screen') {
+        if (dueño.mids[mid] === 'screen') {
           const tile = obtenerTile(dueño.identity + '-pantalla', 'Pantalla de ' + (dueño.name || 'Invitado'), { pantalla: true });
-          const v = tile.querySelector('video');
-          v.srcObject = new MediaStream([track]);
-          v.play().catch(() => {});
+          asignarTrack(tile.querySelector('video'), track);
           return;
         }
         const tile = obtenerTile(dueño.identity, dueño.name || 'Invitado', { base: dueño.name || 'Invitado' });
-        const video = tile.querySelector('video');
-        const stream = video.srcObject instanceof MediaStream ? video.srcObject : new MediaStream();
-        stream.getTracks().filter((t) => t.kind === track.kind).forEach((t) => stream.removeTrack(t));
-        stream.addTrack(track);
-        video.srcObject = stream;
-        video.play().catch(() => {});
-        if (track.kind === 'audio') monitorearAudio(dueño.identity, track);
+        if (track.kind === 'video') {
+          asignarTrack(tile.querySelector('video'), track);
+          return;
+        }
+        let audio = tile.querySelector('audio');
+        if (!audio) {
+          audio = document.createElement('audio');
+          audio.autoplay = true;
+          audio.setAttribute('playsinline', '');
+          tile.appendChild(audio);
+        }
+        asignarTrack(audio, track);
+        monitorearAudio(dueño.identity, track);
       }
+
       async function prepararSfu() {
         const datosIce = await apiJson('/api/rooms/sfu/ice-servers');
         const iceServers = (datosIce.iceServers || []).map((srv) => {
@@ -1714,8 +1741,10 @@
         pcSub = pc;
         vigilarPc(pc, 'pc');
         iniciarMonitorCalidad();
+        tracksPendientesPorMid.clear();
         pc.ontrack = (ev) => {
           console.log('[SFU sub] ontrack mid=', ev.transceiver.mid, ev.track.kind);
+          tracksPendientesPorMid.set(ev.transceiver.mid, ev.track);
           adjuntarTrackRemoto(ev.transceiver.mid, ev.track);
         };
 
@@ -1829,7 +1858,9 @@
           yo = msg.yo;
           participantes.set(yo.identity, { ...yo, suscripciones: {}, mids: {} });
           const tileLocal = obtenerTile(yo.identity, yo.name + ' (tú)' + (yo.host ? ' - anfitrión' : ''), { local: true, espejo: true, base: yo.name });
-          tileLocal.querySelector('video').srcObject = new MediaStream(streamLocal.getVideoTracks());
+          const videoLocal = tileLocal.querySelector('video');
+          videoLocal.srcObject = new MediaStream(streamLocal.getVideoTracks());
+          videoLocal.play().catch(() => {});
           pintarParticipante(yo);
           iniciarMonitorMicLocal();
           if (pantallaActiva && streamPantalla) {
@@ -2364,6 +2395,11 @@
       ws?.close();
     });
     window.addEventListener('resize', () => { if (yo) sincronizarSuscripciones(); });
+    document.addEventListener('pointerdown', () => {
+      document.querySelectorAll('#videos video, #videos audio').forEach((m) => {
+        if (m.paused && m.srcObject) m.play().catch(() => {});
+      });
+    });
 
     // --- 1. MENÚS DE DISPOSITIVOS EN LLAMADA ---
     const menuMic = document.getElementById('menuMic');
