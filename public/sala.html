@@ -747,7 +747,7 @@
     document.getElementById('nombreSala').textContent = roomId;
 
     const esTelefono = () => window.matchMedia('(max-width: 799px)').matches;
-    const maxCamarasRemotas = () => (esTelefono() ? 1 : 6);
+    const maxCamarasRemotas = () => (esTelefono() ? 5 : 6);
 
     let toastTimer;
     function mostrarAviso(texto) {
