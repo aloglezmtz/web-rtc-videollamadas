@@ -142,6 +142,52 @@ async function emitirToken(room, name, esHost, clientId) {
   });
 }
 
+async function crearSala({ idAgencia, nombre = '', password = '', salaEspera = false, ip }) {
+  const codigo = codigoSala();
+  const nombreLimpio = String(nombre).trim().slice(0, 60);
+  if (nombreLimpio) nombresSala.set(codigo, nombreLimpio);
+  const hostKey = crypto.randomBytes(24).toString('hex');
+
+  try {
+    await asegurarSala(codigo);
+  } catch (err) {
+    console.error(err);
+    throw new Error('No se pudo crear la sala');
+  }
+
+  const token = crypto.randomBytes(24).toString('base64url');
+
+  try {
+    const registrada = await registrarSalaActiva({
+      codigo,
+      idAgencia,
+      token,
+      hostKey
+    });
+    if (!registrada) throw new Error('Código de sala duplicado');
+    await almacen.crear(codigo, {
+      nombre: String(nombre).trim().slice(0, 60),
+      passwordHash: password ? await hashClave(password) : null,
+      hostHash: await hashClave(hostKey),
+      salaEspera: salaEspera === true,
+      creada: Date.now()
+    });
+  } catch (err) {
+    console.error('[rooms] Error al registrar en BD:', err);
+    await finalizarSalaEnVivo(codigo).catch(() => {});
+    throw new Error('No se pudo registrar la sala en base de datos');
+  }
+
+  await registrarAuditoria({
+    codigoSala: codigo,
+    tipoEvento: 'SALA_CREADA',
+    detalle: { nombreSala: String(nombre).trim().slice(0, 60), protegida: !!password, salaEspera: salaEspera === true },
+    ipOrigen: ip
+  });
+
+  return { room: codigo, hostKey };
+}
+
 app.post('/api/rooms', async (req, res) => {
   const { nombre = '', password = '', idAgencia, apiKeyAgencia, salaEspera = false } = req.body || {};
   const claveCrear = 'crear:' + req.ip;
