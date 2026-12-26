@@ -787,6 +787,13 @@
     let salaProtegida = false;
     let ws = null;
     let tokenActual = '';
+    const claveAdmision = 'rtc_admision_' + roomId;
+    function leerAdmisionGuardada() {
+      try { return sessionStorage.getItem(claveAdmision) || ''; } catch { return ''; }
+    }
+    function guardarAdmision(admision) {
+      try { if (admision) sessionStorage.setItem(claveAdmision, admision); } catch {}
+    }
     let saliendo = false;
     let pcPub = null;
     let pcSub = null;
@@ -1835,7 +1842,8 @@
               name: credencialesSala.nombre,
               password: credencialesSala.password,
               hostKey: leerHostKey(),
-              clientId
+              clientId,
+              admision: leerAdmisionGuardada()
             });
             let acceso = datos;
             if (datos.enEspera) {
@@ -1850,6 +1858,7 @@
               acceso = datos;
             }
             sfuToken = acceso.sfuToken || '';
+            guardarAdmision(acceso.admision);
             tokenActual = acceso.token;
           }
           await conectarSala(tokenActual, true);
@@ -1879,7 +1888,8 @@
       if (!reconexion) streamLocal = await pedirMedios(selCamara.value, selMic.value);
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       tokenActual = ticket;
-      const socket = new WebSocket(`${proto}//${window.location.host}/ws?ticket=${encodeURIComponent(ticket)}&clientId=${encodeURIComponent(clientId)}`);
+      const socket = new WebSocket(`${proto}//${window.location.host}/ws`);
+      socket.onopen = () => socket.send(JSON.stringify({ tipo: 'unirse', ticket, clientId }));
       ws = socket;
 
       socket.onmessage = async (ev) => {
@@ -1887,6 +1897,7 @@
         const msg = JSON.parse(ev.data);
         if (msg.tipo === 'bienvenida') {
           yo = msg.yo;
+          tokenActual = msg.ticket;
           participantes.set(yo.identity, { ...yo, suscripciones: {}, mids: {} });
           const tileLocal = obtenerTile(yo.identity, yo.name + ' (tú)' + (yo.host ? ' - anfitrión' : ''), { local: true, espejo: true, base: yo.name });
           const videoLocal = tileLocal.querySelector('video');
@@ -2041,7 +2052,8 @@
           name: nombre,
           password: inputPassword.value,
           hostKey: leerHostKey(),
-          clientId
+          clientId,
+          admision: leerAdmisionGuardada()
         });
         let acceso = datos;
         if (datos.enEspera) {
@@ -2049,6 +2061,7 @@
           if (!acceso) return;
         }
         sfuToken = acceso.sfuToken || '';
+        guardarAdmision(acceso.admision);
         await conectarSala(acceso.token);
       } catch (err) {
         alert('No se pudo entrar a la sala: ' + err.message);

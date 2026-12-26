@@ -17,6 +17,8 @@ const {
   validarEntornoCloudflare,
   emitirPaseSala,
   emitirTokenSfu,
+  emitirAdmision,
+  leerAdmision,
   silenciarEnSala,
   expulsarDeSala,
   finalizarSalaEnVivo,
@@ -52,6 +54,7 @@ app.set('trust proxy', 1);
 
 
 const MAX_USUARIOS = 50;
+const HORAS_SALA = Number(process.env.HORAS_SALA) || 4;
 const FORMATO_SALA = /^[a-z]{3}-[a-z]{4}-[a-z]{3}$/;
 
 const asincrono = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
@@ -121,21 +124,15 @@ const timerEspera = setInterval(() => {
   for (const [id, s] of solicitudes) {
     if (ahora - s.actividad > ESPERA_TTL) solicitudes.delete(id);
   }
-  for (const [clave, d] of dispositivos) {
-    if (ahora - d.creada > 4 * 60 * 60 * 1000) dispositivos.delete(clave);
-  }
   for (const [clave, f] of fallos) {
     if (ahora - f.desde >= VENTANA) fallos.delete(clave);
   }
 }, 60 * 1000);
 timerEspera.unref();
 
-const dispositivos = new Map();
-
 async function emitirToken(room, name, esHost, clientId) {
   const identity = crypto.randomUUID();
   const idCliente = typeof clientId === 'string' && /^[a-z0-9-]{8,64}$/i.test(clientId) ? clientId : '';
-  if (idCliente) dispositivos.set(room + ':' + idCliente, { identity, creada: Date.now() });
   return emitirPaseSala({
     room,
     identity,
@@ -177,7 +174,7 @@ app.get('/api/rooms/:codigo/info', asincrono(async (req, res) => {
 }));
 
 app.post('/token', asincrono(async (req, res) => {
-  const { room = '', name = 'Invitado', password = '', hostKey = '', clientId = '' } = req.body || {};
+  const { room = '', name = 'Invitado', password = '', hostKey = '', clientId = '', admision = '' } = req.body || {};
   const sala = FORMATO_SALA.test(room) && await almacen.obtener(room);
   if (!sala) {
     return res.status(404).json({ error: 'Sala no encontrada' });
@@ -201,7 +198,7 @@ app.post('/token', asincrono(async (req, res) => {
     }
   }
 
-  if (sala.salaEspera && !esHost && !dispositivos.has(room + ':' + clientId)) {
+  if (sala.salaEspera && !esHost && !leerAdmision(admision, room, clientId)) {
     const ahora = Date.now();
     const enEspera = [...solicitudes.values()].filter((s) => s.room === room && s.estado === 'pendiente' && ahora - s.actividad < ESPERA_ACTIVA).length;
     if (enEspera >= MAX_ESPERA_POR_SALA) {
@@ -228,6 +225,7 @@ app.post('/token', asincrono(async (req, res) => {
 
   res.json({
     token: await emitirToken(room, name, esHost, clientId),
+    admision: emitirAdmision(room, clientId),
     sfuToken: emitirTokenSfu(room)
   });
 }));
@@ -252,7 +250,12 @@ app.get('/api/rooms/:codigo/espera/:solicitudId', async (req, res) => {
     await asegurarSala(solicitud.room);
     const token = await emitirToken(solicitud.room, solicitud.nombre, false, solicitud.clientId);
     solicitudes.delete(req.params.solicitudId);
-    res.json({ estado: 'admitido', token, sfuToken: emitirTokenSfu(solicitud.room) });
+    res.json({
+      estado: 'admitido',
+      token,
+      admision: emitirAdmision(solicitud.room, solicitud.clientId),
+      sfuToken: emitirTokenSfu(solicitud.room)
+    });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'No se pudo preparar la sala' });
@@ -326,9 +329,6 @@ app.post('/api/rooms/:codigo/expulsar', exigirAnfitrion, async (req, res) => {
   try {
     const identidadExpulsada = String(req.body.identity || '');
     expulsarDeSala(req.params.codigo, identidadExpulsada);
-    for (const [clave, d] of dispositivos) {
-      if (d.identity === identidadExpulsada) dispositivos.delete(clave);
-    }
     await registrarAuditoria({
       codigoSala: req.params.codigo,
       tipoEvento: 'PARTICIPANTE_EXPULSADO',
@@ -572,7 +572,7 @@ app.use((err, req, res, next) => {
 
 async function mantenimiento() {
   try {
-    const expiradas = await expirarSalasViejas(4);
+    const expiradas = await expirarSalasViejas(HORAS_SALA);
     for (const codigo of expiradas) {
       await finalizarSalaEnVivo(codigo).catch(() => {});
       await almacen.eliminar(codigo);
@@ -581,7 +581,7 @@ async function mantenimiento() {
       }
       await registrarAuditoria({ codigoSala: codigo, tipoEvento: 'SALA_EXPIRADA_4H' });
     }
-    await almacen.limpiarExpiradas(4 * 60 * 60 * 1000);
+    await almacen.limpiarExpiradas(HORAS_SALA * 60 * 60 * 1000);
     await limpiarSesionesAdminExpiradas();
   } catch (err) {
     console.error('[mantenimiento]', err.message);
