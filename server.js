@@ -73,6 +73,7 @@ function codigoSala() {
 const { promisify } = require('util');
 const scryptAsync = promisify(crypto.scrypt);
 const cacheHostValido = new Map();
+const nombresSala = new Map();
 
 async function hashClave(clave) {
   const sal = crypto.randomBytes(16).toString('hex');
@@ -146,8 +147,6 @@ async function emitirToken(room, name, esHost, clientId) {
     host: !!esHost
   });
 }
-
-const nombresSala = new Map();
 
 async function crearSala({ idAgencia, nombre = '', password = '', salaEspera = false, ip }) {
   const codigo = codigoSala();
@@ -251,7 +250,7 @@ app.post('/token', asincrono(async (req, res) => {
     }
   }
 
-  if (sala.salaEspera && !esHost) {
+  if (sala.salaEspera && !esHost && !dispositivos.has(room + ':' + clientId)) {
     const ahora = Date.now();
     const enEspera = [...solicitudes.values()].filter((s) => s.room === room && s.estado === 'pendiente' && ahora - s.actividad < ESPERA_ACTIVA).length;
     if (enEspera >= MAX_ESPERA_POR_SALA) {
@@ -376,6 +375,9 @@ app.post('/api/rooms/:codigo/expulsar', exigirAnfitrion, async (req, res) => {
   try {
     const identidadExpulsada = String(req.body.identity || '');
     expulsarDeSala(req.params.codigo, identidadExpulsada);
+    for (const [clave, d] of dispositivos) {
+      if (d.identity === identidadExpulsada) dispositivos.delete(clave);
+    }
     await registrarAuditoria({
       codigoSala: req.params.codigo,
       tipoEvento: 'PARTICIPANTE_EXPULSADO',
