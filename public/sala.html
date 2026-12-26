@@ -786,6 +786,7 @@
     let salaConEspera = false;
     let salaProtegida = false;
     let ws = null;
+    let tokenActual = '';
     let saliendo = false;
     let pcPub = null;
     let pcSub = null;
@@ -830,6 +831,7 @@
     let pingsSinPong = 0;
     let credencialesSala = { nombre: '', password: '' };
     const participantes = new Map(); // identity -> datos + streams + subs mids
+    window.__rtcDebug = () => ({ participantes, pcPub, pcSub });
 
     const lobby = document.getElementById('lobby');
     const previewVideo = document.getElementById('previewVideo');
@@ -1519,7 +1521,7 @@
           if (mids.length && pubSessionId) {
             await apiJson(`/api/rooms/sfu/sessions/${pubSessionId}/tracks/close`, 'PUT', {
               tracks: mids,
-              force: false
+              force: true
             }).catch(() => {});
           }
           nombres.forEach((n) => { delete transceiversPub[n]; });
@@ -1689,7 +1691,7 @@
               });
               reintentosSub = 0;
               if (loteActual.length < pendientes.length) {
-                setTimeout(() => sincronizarSuscripciones(), 50);
+                setTimeout(() => sincronizarSuscripciones(), asignadas.length ? 50 : 3000);
               }
             } catch (err) {
               reintentosSub++;
@@ -1825,32 +1827,40 @@
       for (let intento = 0; intento < 12 && !saliendo; intento++) {
         await new Promise((resolver) => setTimeout(resolver, esperas[Math.min(intento, esperas.length - 1)]));
         if (saliendo) break;
+        const reutilizado = !!tokenActual;
         try {
-          const datos = await apiJson('/token', 'POST', {
-            room: roomId,
-            name: credencialesSala.nombre,
-            password: credencialesSala.password,
-            hostKey: leerHostKey(),
-            clientId
-          });
-          let acceso = datos;
-          if (datos.enEspera) {
-            mostrarBannerRed('Esperando a que el anfitrión te deje volver a entrar...');
-            acceso = await esperarAdmision(datos.solicitudId);
-            if (!acceso) {
-              reconectando = false;
-              salirConMotivo(4);
-              return;
+          if (!reutilizado) {
+            const datos = await apiJson('/token', 'POST', {
+              room: roomId,
+              name: credencialesSala.nombre,
+              password: credencialesSala.password,
+              hostKey: leerHostKey(),
+              clientId
+            });
+            let acceso = datos;
+            if (datos.enEspera) {
+              mostrarBannerRed('Esperando a que el anfitrión te deje volver a entrar...');
+              acceso = await esperarAdmision(datos.solicitudId);
+              if (!acceso) {
+                reconectando = false;
+                salirConMotivo(4);
+                return;
+              }
+            } else {
+              acceso = datos;
             }
-          } else {
-            acceso = datos;
+            sfuToken = acceso.sfuToken || '';
+            tokenActual = acceso.token;
           }
-          sfuToken = acceso.sfuToken || '';
-          await conectarSala(acceso.token, true);
+          await conectarSala(tokenActual, true);
           reconectando = false;
           return;
         } catch (err) {
           console.warn(`[ws] reconexión ${intento + 1} falló (${err.status || 'sin status'}):`, err.message);
+          if (reutilizado && err.status) {
+            tokenActual = '';
+            continue;
+          }
           if (err.status === 404) {
             reconectando = false;
             salirConMotivo(5);
@@ -1868,7 +1878,8 @@
       await prepararSfu();
       if (!reconexion) streamLocal = await pedirMedios(selCamara.value, selMic.value);
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const socket = new WebSocket(`${proto}//${window.location.host}/ws?ticket=${encodeURIComponent(ticket)}`);
+      tokenActual = ticket;
+      const socket = new WebSocket(`${proto}//${window.location.host}/ws?ticket=${encodeURIComponent(ticket)}&clientId=${encodeURIComponent(clientId)}`);
       ws = socket;
 
       socket.onmessage = async (ev) => {
@@ -1899,7 +1910,7 @@
             pintarParticipante(p);
           });
 
-          if (reconexion) enviarEstado();
+          enviarEstado();
 
           lobby.style.display = 'none';
           document.getElementById('bannerRed').hidden = true;
@@ -1963,7 +1974,12 @@
       };
 
       socket.onclose = (ev) => {
-        if (ws !== socket || saliendo || ev.code === 4000 || ev.code === 4004 || ev.code === 4005) return;
+        if (ws !== socket || saliendo || ev.code === 4004 || ev.code === 4005) return;
+        if (ev.code === 4000) {
+          salirConMotivo(6);
+          return;
+        }
+        if (ev.code === 4001) tokenActual = '';
         reconectarWs();
       };
     }
@@ -2405,7 +2421,7 @@
       streamPantalla?.getTracks().forEach((t) => t.stop());
       pcPub?.close();
       if (ws && ws.readyState === 1) ws.close();
-      const textos = { 4: 'El anfitrión te sacó de la sala', 5: 'La reunión terminó' };
+      const textos = { 4: 'El anfitrión te sacó de la sala', 5: 'La reunión terminó', 6: 'Abriste esta reunión en otra pestaña' };
       document.body.innerHTML = `<div class="salida"><h2>${textos[motivo] || 'Saliste de la sala'}</h2><p><a href="">Volver a entrar</a><a href="/">Ir al inicio</a></p></div>`;
     }
 
